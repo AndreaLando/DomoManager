@@ -663,7 +663,7 @@ Il feedback immediato è ammesso soltanto quando il valore scritto coincide con 
 
 ## 23. Communication runtime
 
-Non esiste un unico Communication Scheduler che esegue Bridge, MQTT e Web API in timed round-robin.
+Non esiste un Communication Scheduler universale per tutti i protocolli. Nel Frontend, tuttavia, Web API, Bridge e MQTT sono avanzati dal Task_Communication con round-robin interno.
 
 Il modello è:
 
@@ -859,3 +859,31 @@ Prima di aggiungere un nuovo task verificare:
 **DOMOMANAGER**  
 **CICLO DI ESECUZIONE**  
 **ELIGIBILITY. PROGRESSION. BOUNDED WORK. RECOVERY.**
+
+### 23.1 Task di comunicazione del Frontend
+
+Il TaskEngine del Frontend registra un task dedicato alle comunicazioni esterne. Il task non esegue contemporaneamente tutti gli engine: conserva un cursore di round-robin e ne avanza uno per attivazione.
+
+```text
+TASK_COMMUNICATION(now)
+        |
+        v
+   ROUND-ROBIN INDEX
+        |
+        +-- 0 --> WebAPIEngine::Loop(now)
+        +-- 1 --> BridgeEngine::Loop(now)
+        +-- 2 --> MQTTEngine::Loop(manager, now)
+        |
+        v
+   ADVANCE INDEX AND RETURN
+```
+
+Il vantaggio non è soltanto prestazionale. La rotazione rende esplicito il budget del task, riduce la concentrazione del traffico e impedisce che una singola integrazione venga trattata come proprietaria dell'intero ciclo.
+
+Il task di comunicazione non sostituisce le macchine a stati interne. Web API continua a gestire coda, richiesta pending e timeout; Bridge continua a gestire sessione, schema e ACK; MQTT continua a gestire connessione, sottoscrizioni e pubblicazioni.
+
+### 23.2 Sincronizzazione AEE al completamento del ciclo
+
+Quando il Buffer segnala modifiche, il Frontend costruisce gli aggiornamenti AEE relativi alle sorgenti configurate. DMAEE applica conversioni e scala, quindi le variabili realmente cambiate vengono registrate nell'elenco delle modifiche del registry.
+
+Bridge non legge la changed map del Buffer. Legge il change tracking AEE. Questa separazione consente al Buffer di restare il riferimento operativo locale e ad AEE di trasferire soltanto la vista selezionata per il peer.

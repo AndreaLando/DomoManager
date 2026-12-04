@@ -478,7 +478,7 @@ DomoManager può comunicare attraverso:
 - Bridge AEE;
 - trasporti dedicati per inverter.
 
-La comunicazione è coordinata da engine, orchestratori, pacer, scheduler e macchine a stati specifiche. Non esiste necessariamente un singolo scheduler universale attraversato da ogni protocollo.
+La comunicazione è coordinata da engine, orchestratori, pacer, scheduler e macchine a stati specifiche. Non esiste uno scheduler universale attraversato da ogni protocollo. Nel Frontend corrente, tuttavia, Web API, Bridge e MQTT condividono un task di comunicazione che li avanza in round-robin; Modbus, Solar e gli altri sottosistemi mantengono criteri di progressione propri.
 
 ```text
 APPLICATION STATE
@@ -733,3 +733,27 @@ La complessità non deve essere eliminata. Deve essere **governata dall'architet
 **DOMOMANAGER**  
 **PANORAMICA GENERALE DEL SISTEMA**  
 **DETERMINISTIC. NON-BLOCKING. DIAGNOSABLE.**
+
+### 12.1 Come cooperano MQTT, Web API, AEE e Bridge
+
+Questi sottosistemi collaborano senza dipendere direttamente l'uno dall'altro.
+
+- **MQTT** traduce topic e payload in messaggi normalizzati associati soprattutto ad aree del Buffer o a entry del RuntimeStore.
+- **Web API** gestisce la conversazione HTTP, interpreta la risposta e la consegna a una callback applicativa. La callback decide se aggiornare Buffer, RuntimeStore o un servizio di dominio.
+- **AEE** proietta in variabili tipizzate le sorgenti esplicitamente configurate, come aree del Buffer, sensori generici o funzioni.
+- **Bridge** trasferisce schema e modifiche AEE tra nodi, aggiungendo sessione, ACK, ritrasmissione e monitoraggio del peer.
+
+Il percorso più comune è quindi:
+
+```text
+MQTT / WEB API
+       |
+       v
+BUFFER / RUNTIME STORE / SERVIZIO
+       |
+       +--> logica locale e automazioni
+       |
+       +--> DMAEE --> AEE REGISTRY --> BRIDGE   [quando configurato]
+```
+
+AEE non è un repository universale dei protocolli esterni. È una vista selettiva dello stato che deve essere sincronizzato.

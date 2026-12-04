@@ -108,13 +108,15 @@ Le voci distinguono tra:
 - rifattorizzati filosofia, panoramica, architettura, dipendenze, diagrammi, flusso dati, ciclo di esecuzione e README;
 - separati grafo fisico, grafo architetturale e dipendenze runtime;
 - normalizzati heading, diagrammi, terminologia e ownership;
-- sostituito il modello del Communication Scheduler universale con i lifecycle effettivi dei protocolli e degli orchestratori.
+- sostituito il modello del Communication Scheduler universale con i lifecycle effettivi dei protocolli e degli orchestratori;
+- documentato il round-robin reale di `Task_Communication` per Web API, Bridge e MQTT;
+- allineati README italiano, README inglese e documentazione architetturale.
 
 ### Fixed
 
 - corretta la rappresentazione architetturale del Buffer, evitando di attribuirgli tutto lo stato tecnico del sistema;
 - corretta la rappresentazione uniforme del Task Engine, allineandola a task pesati, intervalli, callback e macchine a stati;
-- corretta la rappresentazione delle comunicazioni, che non attraversano un unico scheduler universale;
+- corretta la rappresentazione delle comunicazioni: non esiste uno scheduler universale per tutti i protocolli, mentre Web API, Bridge e MQTT condividono il round-robin del Frontend;
 - chiarito che un ciclo è completato solo dopo progressione reale;
 - chiarita la necessità di ripristinare subscription, availability, discovery e snapshot dopo una disconnessione;
 - chiarita la distinzione tra comando richiesto e stato realmente confermato;
@@ -126,7 +128,7 @@ Le voci distinguono tra:
 - mappe Home Assistant parallele per bitmask o semantica già possedute dai domain engine;
 - uso di ID `AREA_*` specifici dell'installazione nei moduli generici;
 - uso di ricerche ripetute per Runtime ID nel percorso ordinario quando è disponibile un handle;
-- assunzione che tutti i servizi di comunicazione condividano lo stesso scheduler timed round-robin.
+- assunzione che tutti i servizi di comunicazione condividano lo stesso scheduler timed round-robin; resta documentato il round-robin specifico del `Task_Communication` Frontend.
 
 ### Known issues
 
@@ -165,9 +167,9 @@ Questa fase consolida l'architettura runtime della Beta pubblica, con particolar
 
 #### Scheduling delle comunicazioni
 
-- introdotto un modello dedicato di scheduling per Bridge, MQTT e Web API nella fase Beta;
-- aggiunti intervallo minimo, priorità, abilitazione e callback;
-- distribuita nel tempo l'esecuzione dei servizi di comunicazione;
+- introdotto `Task_Communication` per Bridge, MQTT e Web API nella fase Beta;
+- aggiunti intervallo, abilitazione e callback del task;
+- implementato un round-robin interno che distribuisce nel tempo l'esecuzione dei tre servizi;
 - ridotta la concorrenza temporale sulle risorse Ethernet e socket.
 
 #### Frontend engine
@@ -187,7 +189,7 @@ Questa fase consolida l'architettura runtime della Beta pubblica, con particolar
 
 #### Servizi di comunicazione
 
-- Bridge, MQTT e Web API sono trattati come servizi indipendenti;
+- Bridge, MQTT e Web API mantengono stato e lifecycle indipendenti, pur condividendo il task di avanzamento Frontend;
 - le operazioni HTTP mantengono code e correlazione request/response;
 - MQTT rimane un livello di integrazione verso Home Assistant, Zigbee2MQTT e altri ecosistemi;
 - rafforzato il requisito non-blocking per Modbus, MQTT, Web API, Bridge e HMI.
@@ -274,3 +276,15 @@ Ogni voce dovrebbe:
 
 **DOMOMANAGER CHANGELOG**  
 **CHANGES. COMPATIBILITY. LIMITATIONS. MIGRATION.**
+
+##### AEE, Bridge e adapter
+- chiarito che AEE è una proiezione tipizzata di sorgenti locali selezionate e non il repository generale di MQTT o Web API;
+- documentate le responsabilità distinte di `AEEManagement`, `AEERegistry`, `DMAEE`, `AEEProtocol` e Bridge;
+- documentata la catena `BufferArea / GenericSensor / Function -> DMAEE -> AEERegistry -> Bridge`;
+- documentato il trasporto UDP operativo per Bridge;
+- distinto l'adapter HTTP operativo dal `MqttAdapter` ancora placeholder.
+
+##### Orchestrazione delle comunicazioni Frontend
+- documentato `Task_Communication` come task condiviso da Web API, Bridge e MQTT;
+- documentato il round-robin interno che avanza un solo servizio per attivazione;
+- mantenuti separati i lifecycle interni degli engine e i cicli indipendenti di Modbus e Solar.

@@ -601,7 +601,7 @@ Ogni divisione deve validare scala e denominatore.
 
 ## 15. Networking e risorse
 
-Non esiste un singolo Communication Scheduler universale. Ogni protocollo usa il proprio lifecycle, coordinandosi con le risorse comuni.
+Non esiste un singolo Communication Scheduler universale. Nel Frontend, Web API, Bridge e MQTT sono distribuiti da un task di comunicazione con round-robin interno; ogni engine conserva comunque il proprio lifecycle. Modbus, Solar e gli altri protocolli usano criteri di avanzamento separati e si coordinano con le risorse comuni quando previsto.
 
 ```text
 PROTOCOL ENGINES
@@ -790,3 +790,56 @@ Prima di introdurre un nuovo flusso dati, verificare:
 **DOMOMANAGER**  
 **FLUSSO DEI DATI**  
 **ACQUIRE. VALIDATE. PUBLISH. DECIDE. ACT. OBSERVE.**
+
+### 12.4 Dal dato esterno alla sincronizzazione AEE
+
+Un dato ricevuto da MQTT o Web API non entra automaticamente in AEE. Prima raggiunge la propria destinazione operativa.
+
+```text
+MQTT MESSAGE
+    |
+    v
+MAPPING / APPLICATION CALLBACK
+    |
+    +--> BUFFER AREA
+    |
+    +--> RUNTIME STORE
+
+WEB API RESPONSE
+    |
+    v
+RESPONSE CALLBACK
+    |
+    +--> BUFFER AREA
+    +--> RUNTIME STORE
+    +--> DOMAIN SERVICE
+```
+
+Se la destinazione aggiornata è una sorgente AEE configurata, il percorso prosegue:
+
+```text
+BUFFER CHANGE
+    |
+    v
+DMAEE
+    |
+    v
+AEE VARIABLE + CHANGE TRACKING
+    |
+    v
+BRIDGE TRANSMISSION
+```
+
+Questa separazione consente di usare MQTT e Web API senza Bridge, e Bridge senza obbligare ogni informazione locale a diventare una variabile sincronizzata.
+
+### 15.2 Stato degli adapter
+
+L'interfaccia di trasporto descrive un contratto comune, ma le implementazioni non hanno tutte la stessa copertura:
+
+| Adapter | Stato documentato | Modello principale |
+|---|---|---|
+| UDP | operativo per Bridge | `send/receive` |
+| HTTP | operativo per richieste | `request/callback` |
+| MQTT adapter | placeholder | non operativo come trasporto Bridge |
+
+Il client MQTT usato dalle integrazioni MQTT e Home Assistant è un sottosistema distinto da `MqttAdapter`. Il nome simile non implica che l'adapter generico sia il trasporto effettivamente usato dal Bridge.

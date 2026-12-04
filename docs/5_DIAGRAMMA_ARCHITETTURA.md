@@ -561,3 +561,54 @@ L'architettura di DomoManager non obbliga tutti i componenti a utilizzare lo ste
 **DOMOMANAGER**  
 **ARCHITETTURA A BLOCCHI**  
 **STATE. EVENTS. OWNERSHIP. PROGRESSION.**
+
+### 11.1 Comunicazioni Frontend e round-robin
+
+Il Frontend coordina Web API, Bridge e MQTT attraverso un task condiviso. Ogni attivazione avanza un solo servizio, lasciando agli engine la gestione dei rispettivi stati interni.
+
+```text
++--------------------------------------------------+
+|          FRONTEND TASK ENGINE                    |
++--------------------------------------------------+
+|              TASK_COMMUNICATION                  |
+|                                                  |
+|   tick N     --> WEB API                         |
+|   tick N+1   --> BRIDGE                          |
+|   tick N+2   --> MQTT                            |
+|   tick N+3   --> WEB API                         |
++--------------------------------------------------+
+```
+
+Il round-robin distribuisce il lavoro, ma non è uno scheduler universale. Modbus, Solar e gli altri protocolli continuano a progredire nei propri runtime.
+
+### 11.2 Proiezione AEE e sincronizzazione Bridge
+
+```text
++-------------------+       +-------------------+
+| BUFFER AREA       |       | GENERIC / FUNCTION|
++---------+---------+       +---------+---------+
+          |                           |
+          +-------------+-------------+
+                        |
+                        v
+                    +-------+
+                    | DMAEE |
+                    +---+---+
+                        |
+                        v
+              +------------------+
+              | AEE MANAGEMENT   |
+              | AEE REGISTRY     |
+              +--------+---------+
+                       |
+                       v
+              +------------------+
+              | AEE PROTOCOL     |
+              | DM BRIDGE        |
+              +--------+---------+
+                       |
+                       v
+                  UDP ADAPTER
+```
+
+MQTT e Web API possono modificare dati che alimentano questo percorso, ma non scrivono direttamente nel registry come comportamento generale.

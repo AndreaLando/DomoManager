@@ -307,7 +307,7 @@ Il motore Web API fornisce:
 
 ### Bridge e AEE
 
-AEE descrive variabili sincronizzabili, direzioni e schema. Il Bridge gestisce heartbeat, ACK, ritrasmissione, snapshot iniziale, allineamento e trasferimento multiframe.
+AEE descrive una proiezione tipizzata di sorgenti locali selezionate, con direzione, schema e change tracking. `DMAEE` collega aree del Buffer, sensori generici o funzioni alle variabili AEE. Il Bridge lavora sul registry AEE e gestisce heartbeat, ACK, ritrasmissione, snapshot iniziale, allineamento e trasferimento multiframe. MQTT e Web API non dipendono direttamente da AEE.
 
 ### Solar
 
@@ -716,3 +716,26 @@ DomoManager vuole offrire una base domotica:
 **DOMOMANAGER**  
 **THE OPERATING SYSTEM FOR THE HOME**  
 **STATE. EVENTS. OWNERSHIP. PROGRESSION.**
+
+### Integrazioni esterne e sincronizzazione tra nodi
+
+Le integrazioni collaborano senza condividere un repository obbligatorio unico:
+
+- **MQTT** normalizza topic e payload e li associa soprattutto al Buffer o al RuntimeStore;
+- **Home Assistant** usa Introspection e Semantic Resolver per discovery, topic, payload e Device Registry;
+- **Web API** gestisce la conversazione HTTP e consegna l'esito a una callback applicativa, che decide la destinazione;
+- **AEE** costruisce la vista tipizzata delle sorgenti locali che devono essere sincronizzate;
+- **Bridge** trasferisce schema e modifiche AEE verso il peer tramite il trasporto configurato.
+
+```text
+MQTT / WEB API
+      |
+      v
+BUFFER / RUNTIME STORE / SERVIZIO DI DOMINIO
+      |
+      +--> logica locale e automazioni
+      |
+      +--> DMAEE --> AEE REGISTRY --> BRIDGE   [se configurato]
+```
+
+Il trasporto Bridge verificato è UDP. L'adapter HTTP implementa il modello richiesta/risposta; l'adapter MQTT generico è ancora un placeholder e non coincide con il client MQTT usato dalle integrazioni MQTT e Home Assistant.

@@ -668,3 +668,19 @@ Se la risposta a una di queste domande è negativa, la funzionalità non è anco
 **DOMOMANAGER**  
 **DETERMINISTIC. NON-BLOCKING. MODULAR. DIAGNOSABLE.**  
 **EMBEDDED-FIRST. LOCAL-FIRST.**
+
+### 17.1 Proiezioni e integrazioni: una distinzione essenziale
+
+Le integrazioni esterne non costituiscono una seconda logica della casa. MQTT, Home Assistant e Web API osservano o modificano lo stato attraverso contratti espliciti; non diventano proprietari del comportamento applicativo.
+
+AEE ha un ruolo differente. Non è il passaggio obbligatorio di ogni dato esterno, ma una **proiezione tipizzata e sincronizzabile** di sorgenti locali selezionate. Un valore può vivere nel Buffer, essere usato dalle automazioni e non essere mai pubblicato in AEE. Quando invece deve essere trasferito a un altro nodo, DMAEE lo traduce nel modello AEE e Bridge ne governa la sincronizzazione.
+
+Questa distinzione mantiene comprensibile il sistema:
+
+- Buffer e RuntimeStore rappresentano lo stato applicativo condiviso;
+- gli engine interpretano e trasformano quello stato;
+- Introspection e Semantic Resolver lo descrivono;
+- MQTT, Home Assistant e Web API lo integrano con sistemi esterni;
+- AEE e Bridge sincronizzano variabili selezionate tra nodi.
+
+Il principio rimane lo stesso: **ogni dato deve avere un owner, una rappresentazione e un percorso riconoscibili**.

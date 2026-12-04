@@ -90,7 +90,7 @@ Buffer engine
   +--> change tracking
   +--> virtual areas
 
-DMRuntimeStore.cpp
+DMRuntimeStore.c
   +--> typed entries
   +--> static text pool
   +--> access control
@@ -110,18 +110,18 @@ Nessuno dei due deve dipendere dai frontend che ne pubblicano una proiezione.
 ### 3.4 Modello strutturale e semantico
 
 ```text
-DMIntrospection.cpp
+DMIntrospection.c
   |
   +--> configuration references
   +--> Buffer
-  +--> DMRuntimeStore.cpp
+  +--> DMRuntimeStore.c
   +--> DeviceProfiles
   +--> Automation
   +--> domain registrations
 
-DMSemanticResolver.cpp
+DMSemanticResolver.c
   |
-  +--> DMIntrospection.cpp
+  +--> DMIntrospection.c
   +--> semantic dictionary
 ```
 
@@ -131,10 +131,10 @@ La direzione consentita è:
 CONFIGURATION / RUNTIME OBJECTS
               |
               v
-      DMIntrospection.cpp
+      DMIntrospection.c
               |
               v
-    DMSemanticResolver.cpp
+    DMSemanticResolver.c
 ```
 
 Il resolver semantico non deve dipendere dai client MQTT o dai payload Home Assistant.
@@ -142,13 +142,13 @@ Il resolver semantico non deve dipendere dai client MQTT o dai payload Home Assi
 ### 3.5 MQTT e Home Assistant
 
 ```text
-DMMQTT.cpp
+DMMQTT.c
   +--> MQTT client library
   +--> frontend MQTT configuration
   +--> normalized inbound message
   +--> backend implementations
 
-DMHomeAssistant.cpp
+DMHomeAssistant.c
   +--> DomoIntrospection model
   +--> semantic metadata
   +--> RuntimeStore metadata
@@ -199,15 +199,15 @@ DMHA ORCHESTRATOR
 ### 3.6 Web API e controllo accessi
 
 ```text
-DMWebAPI.cpp
+DMWebAPI.c
   +--> HTTP client/server state machines
   +--> request queue
   +--> response correlation
   +--> authentication
   +--> parsers
 
-DMWebAPIDefs.cpp
-  +--> DMWebAPI.cpp contracts
+DMWebAPIDefs.c
+  +--> DMWebAPI.c contracts
   +--> device profiles
   +--> AccessControlService
   +--> Fanvil / AxessTMC / Reolink definitions
@@ -610,3 +610,41 @@ Il principio finale è:
 **DOMOMANAGER**  
 **FILE AND MODULE DEPENDENCIES**  
 **UNIDIRECTIONAL. EXPLICIT. VERIFIABLE.**
+
+#### 3.6.1 AEE, Bridge e adapter
+
+I file verificati del sottosistema di sincronizzazione sono:
+
+```text
+DMAEE.c
+  +--> definizioni AEE
+  +--> Buffer / GenericSensor / Function
+  +--> applicazione degli aggiornamenti
+
+DMAEECore.c
+  +--> AEEVariable
+  +--> AEEManagement
+  +--> AEERegistry
+  +--> AEEProtocol
+
+DMBridge.c
+  +--> AEERegistry
+  +--> AEEProtocol
+  +--> ICommandTransport
+  +--> handshake / schema / ACK / retry
+
+DMAdapterUDP.c
+  +--> DMNetworkManager
+  +--> SocketManager
+  +--> backend UDP Ethernet o Wi-Fi
+```
+
+La dipendenza architetturale ammessa è:
+
+```text
+LOCAL SOURCES --> DMAEE --> AEE REGISTRY --> DMBridge --> ICommandTransport
+```
+
+`DMAdapters.c` contiene implementazioni con livelli di completezza differenti. `HttpAdapter` realizza il modello richiesta/risposta; `UdpAdapter` realizza il modello `send/receive` usato dal Bridge; `MqttAdapter` è ancora un placeholder e non deve essere presentato come trasporto Bridge operativo.
+
+Questa distinzione è importante nei diagrammi fisici: la presenza di un'interfaccia comune non dimostra che tutte le operazioni siano implementate da ogni adapter.

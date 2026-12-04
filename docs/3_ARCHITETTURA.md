@@ -832,7 +832,7 @@ Le callback sono sincrone rispetto alla ricezione MQTT. I consumer che devono co
 
 ## 17. Communication Runtime
 
-La comunicazione non attraversa un singolo scheduler universale. Il modello effettivo è composto da:
+La comunicazione non attraversa un singolo scheduler universale. Il Frontend raggruppa Web API, Bridge e MQTT in un task di comunicazione con round-robin interno, mentre Modbus, Solar e gli altri sottosistemi conservano lifecycle e criteri di avanzamento propri. Il modello complessivo è composto da:
 
 ```text
 DMNetworkManager
@@ -869,7 +869,7 @@ Ogni protocollo deve dichiarare:
 
 ## 18. DMNetworkManager e SocketManager
 
-DMNetworkManager coordina i protocolli che condividono la rete.
+DMNetworkManager coordina i protocolli che vi sono integrati e che condividono risorse di rete. Non deve essere interpretato come un passaggio obbligatorio per qualunque trasporto: ogni protocollo conserva il proprio lifecycle, ma deve dichiarare ownership, pacing, timeout e rilascio delle risorse.
 
 Le responsabilità comprendono:
 
@@ -1009,3 +1009,53 @@ DomoManager separa acquisizione, stato, eventi, logica, semantica e comunicazion
 **DOMOMANAGER**  
 **ARCHITETTURA TECNICA DETTAGLIATA**  
 **DETERMINISTIC. NON-BLOCKING. OWNERSHIP-DRIVEN.**
+
+### 11.7.1 AEE come proiezione dello stato
+
+AEE non sostituisce Buffer o RuntimeStore e non rappresenta il punto di ingresso generale di MQTT e Web API. Il suo compito è costruire una vista tipizzata delle sorgenti che devono essere descritte, tracciate o trasferite a un altro nodo.
+
+Le responsabilità sono distribuite in modo preciso:
+
+- **AEEManagement** crea e possiede le variabili;
+- **AEERegistry** mantiene riferimenti, metadati e change tracking;
+- **DMAEE** legge le sorgenti locali configurate e applica gli aggiornamenti tipizzati;
+- **AEEProtocol** serializza schema e valori compatibili con la direzione;
+- **Bridge** governa la sessione con il peer e l'affidabilità applicativa.
+
+Le sorgenti locali supportate dal modello corrente sono `BufferArea`, `GenericSensor` e `Function`. MQTT e Web API non sono sorgenti AEE native. Possono però modificare un'area o un servizio che, a sua volta, alimenta una variabile AEE.
+
+```text
+BUFFER AREA / GENERIC SENSOR / FUNCTION
+                    |
+                    v
+                  DMAEE
+                    |
+                    v
+             AEE MANAGEMENT
+                    |
+                    v
+              AEE REGISTRY
+                    |
+                    v
+            AEE PROTOCOL / BRIDGE
+```
+
+Quando AEEEngine viene costruito dall'Introspection, le entity pubbliche del Buffer possono essere trasformate automaticamente in definizioni `BufferArea`. L'automatismo riguarda la configurazione della proiezione, non la proprietà del dato: lo stato operativo resta nel Buffer.
+
+### 17.1 Coordinamento delle comunicazioni nel Frontend
+
+Il Frontend usa un proprio TaskEngine per distribuire i servizi applicativi. Le integrazioni Web API, Bridge e MQTT non vengono eseguite tutte a ogni iterazione: un task di comunicazione condiviso seleziona un servizio per volta secondo un round-robin interno.
+
+Questa scelta riduce la concentrazione del lavoro di rete e conserva tre lifecycle distinti. Il round-robin decide quale servizio avanzare; non fonde connessioni, timeout o macchine a stati.
+
+```text
+TASK_COMMUNICATION
+       |
+       +--> Web API loop
+       +--> Bridge loop
+       +--> MQTT loop
+       |
+       +--> ritorno al TaskEngine
+```
+
+Il modello non va esteso automaticamente a Modbus, Solar o ad altri trasporti: questi continuano a usare i propri criteri di eleggibilità, pacing e arbitraggio.

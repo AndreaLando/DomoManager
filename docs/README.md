@@ -298,7 +298,7 @@ Il motore Web API fornisce:
 
 ### Bridge e AEE
 
-AEE descrive variabili sincronizzabili, direzioni e schema. Il Bridge gestisce heartbeat, ACK, ritrasmissione, snapshot iniziale, allineamento e trasferimento multiframe.
+AEE descrive una proiezione tipizzata di sorgenti locali selezionate, con direzioni, schema e change tracking. DMAEE collega Buffer, sensori generici o funzioni alle variabili AEE. Il Bridge lavora sul registry e gestisce heartbeat, ACK, ritrasmissione, snapshot iniziale, allineamento e trasferimento multiframe. MQTT e Web API non dipendono direttamente da AEE.
 
 ### Solar
 
@@ -501,7 +501,7 @@ Un comando esterno non raggiunge direttamente un attuatore e non aggira il model
 
 ## Networking e risorse
 
-DomoManager non utilizza un Communication Scheduler universale per tutti i protocolli.
+DomoManager non utilizza un Communication Scheduler universale per tutti i protocolli. Nel Frontend, Web API, Bridge e MQTT sono però distribuiti da un task di comunicazione condiviso con round-robin interno. Modbus, Solar e gli altri sottosistemi conservano lifecycle e criteri di avanzamento propri.
 
 ```text
 PROTOCOL ENGINES
@@ -707,3 +707,26 @@ DomoManager vuole offrire una base domotica:
 **DOMOMANAGER**  
 **THE OPERATING SYSTEM FOR THE HOME**  
 **STATE. EVENTS. OWNERSHIP. PROGRESSION.**
+
+### Integrazioni esterne e sincronizzazione tra nodi
+
+Le integrazioni non condividono un repository obbligatorio unico:
+
+- MQTT riceve e pubblica dati associati al Buffer o al RuntimeStore;
+- Home Assistant usa Introspection e Semantic Resolver per discovery, topic e payload;
+- Web API interpreta richieste e risposte e delega l'effetto applicativo a callback esplicite;
+- AEE costruisce una vista tipizzata delle sorgenti locali che devono essere sincronizzate;
+- Bridge trasferisce schema e modifiche AEE verso il peer tramite un trasporto configurato.
+
+```text
+MQTT / WEB API
+      |
+      v
+BUFFER / RUNTIME STORE / DOMAIN SERVICE
+      |
+      +--> AUTOMATION AND LOCAL LOGIC
+      |
+      +--> DMAEE --> AEE REGISTRY --> BRIDGE   [optional]
+```
+
+Il trasporto Bridge verificato è UDP. L'adapter HTTP implementa il modello richiesta/risposta; l'adapter MQTT generico è ancora un placeholder e non coincide con il client MQTT usato dalle integrazioni MQTT e Home Assistant.
