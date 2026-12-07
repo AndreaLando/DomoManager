@@ -82,7 +82,8 @@ inline bool Begin(
         return false;
 
 #if defined(ARDUINO_ARCH_MBED)
-    return ::RS485.begin(baud);
+    ::RS485.begin(baud);
+    return true;
 #elif defined(ARDUINO_ARCH_ESP32)
     Port().begin(
         baud,
