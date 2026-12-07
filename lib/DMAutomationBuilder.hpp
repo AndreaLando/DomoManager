@@ -187,6 +187,19 @@ public:
 
 
 private:
+    static constexpr int MAX_LONG_BIT_INDEX =
+        static_cast<int>(sizeof(unsigned long) * 8U) - 1;
+
+    static bool isValidBitIndex(int bitIndex)
+    {
+        return bitIndex >= 0 && bitIndex <= MAX_LONG_BIT_INDEX;
+    }
+
+    static bool isValidCompareOperator(const String& op)
+    {
+        return op == ">" || op == "<" || op == ">=" || op == "<=" ||
+               op == "==" || op == "!=";
+    }
 
     // ============================================================
     // HELPER
@@ -201,6 +214,8 @@ private:
         if (op == "<")  return value < threshold;
         if (op == ">=") return value >= threshold;
         if (op == "<=") return value <= threshold;
+        if (op == "==") return value == threshold;
+        if (op == "!=") return value != threshold;
 
         return false;
     }
@@ -940,11 +955,10 @@ private:
                     cfg.bitmask.area
                 );
 
+            if (!isValidBitIndex(cfg.bitmask.bitIndex))
+                return;
             bool cond =
-                bitRead(
-                    bits,
-                    cfg.bitmask.bitIndex
-                );
+                bitRead(bits, cfg.bitmask.bitIndex);
 
             appendScene(
                 ctx,
@@ -1307,10 +1321,9 @@ private:
                     cfg.area
                 );
 
-            return bitRead(
-                bits,
-                cfg.bitIndex
-            );
+            if (!isValidBitIndex(cfg.bitIndex))
+                return false;
+            return bitRead(bits, cfg.bitIndex);
         }
     };
 
@@ -1465,7 +1478,7 @@ private:
             // ----------------------------------------------------
 
             if (cfg.composite.output.area >= 0 &&
-                cfg.composite.output.bitIndex >= 0)
+                isValidBitIndex(cfg.composite.output.bitIndex))
             {
                 long bits =
                     buffer.getValueFast(
@@ -2239,7 +2252,7 @@ bool AutomationBuilder::parseJson(
                 }
 
 
-                if (rc.composite.output.bitIndex < 0)
+                if (!isValidBitIndex(rc.composite.output.bitIndex))
                 {
                     LOG_EF(
                         "AutomationBuilder",
@@ -2274,7 +2287,7 @@ bool AutomationBuilder::parseJson(
 
             if (
                 rc.type == "bitmask" &&
-                rc.bitmask.area < 0)
+                (rc.bitmask.area < 0 || !isValidBitIndex(rc.bitmask.bitIndex)))
             {
                 continue;
             }
@@ -2361,6 +2374,16 @@ bool AutomationBuilder::parseJson(
             }
 
 
+            if (rc.type == "threshold" && !isValidCompareOperator(rc.threshold.op))
+                continue;
+            if (rc.type == "multi")
+            {
+                bool invalidOperator = false;
+                for (const auto& condition : rc.multi.conditions)
+                    invalidOperator |= !isValidCompareOperator(condition.op);
+                if (invalidOperator)
+                    continue;
+            }
             out.rules.push_back(
                 rc
             );

@@ -1,11 +1,15 @@
 
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include <functional>
 #include <set>
 #include <cstring>
+#include <unordered_map>
+#include <utility>
 
 #include "DMWiredSensors.hpp"
 
@@ -1832,6 +1836,7 @@ public:
         );
 
         areaToSensors.clear();
+        areaToSensors.reserve(sensorCount);
 
         for (size_t i = 0;
              i < sensorCount;
@@ -5197,8 +5202,9 @@ public:
 
     bool getPathStatus(int pathIndex) const override
     {
-        (void)pathIndex;
-        return false;
+        return pathIndex == 0 &&
+               connected &&
+               !commFault;
     }
 
     // ============================================================
@@ -5603,10 +5609,12 @@ public:
         if(!validZone(zone))
             return;
 
-        if(active)
-            activeTamperZones.insert(zone);
-        else
-            activeTamperZones.erase(zone);
+        const bool changed = active
+            ? activeTamperZones.insert(zone).second
+            : activeTamperZones.erase(zone) != 0;
+
+        if(!changed)
+            return;
 
         Event ev;
 
@@ -6725,6 +6733,7 @@ public:
         const FrontendConfig::Security& cfg =
             SecurityOrchestrator::getConfig();
 
+        if (cfg.zones)
         for (size_t i = 0;
             i < cfg.zoneCount;
             ++i)
@@ -6769,22 +6778,7 @@ public:
             zones.GetZone(zoneName);
 
         bool allDisabled =
-            zoneSensors.size() > 0;
-
-        for (Sensor* sensor : zoneSensors)
-        {
-            if (!sensor)
-                continue;
-
-            if (sensor->IsEnabled())
-            {
-                allDisabled = false;
-                break;
-            }
-        }
-
-        if (allDisabled)
-            out.bypassed = true;
+            !zoneSensors.empty();
 
         for (Sensor* sensor : zoneSensors)
         {
@@ -6794,6 +6788,8 @@ public:
                 continue;
             }
 
+            allDisabled = false;
+
             const Sensor::SensorOutputs& state =
                 sensor->Outputs();
 
@@ -6802,7 +6798,13 @@ public:
 
             if (state.h24Mem)
                 out.h24Mem = true;
+
+            if (out.rtMem && out.h24Mem)
+                break;
         }
+
+        if (allDisabled)
+            out.bypassed = true;
 
         return true;
     }
@@ -6831,6 +6833,9 @@ public:
 
         const FrontendConfig::Security& cfg =
             SecurityOrchestrator::getConfig();
+
+        if (!cfg.zones)
+            return false;
 
         for(size_t i = 0;
             i < cfg.zoneCount;

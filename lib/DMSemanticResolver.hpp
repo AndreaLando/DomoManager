@@ -825,6 +825,9 @@ public:
         _result = Result{};
 
         _dictionary = &dictionary;
+        _tokenSourceCacheValid = false;
+        _cachedTokenSource = "";
+        _cachedTokenSourceLower = "";
 
 
         // --------------------------------------------------------------------
@@ -1242,6 +1245,15 @@ private:
     Result _result;
 
     const Dictionary* _dictionary;
+
+    /*
+     * Cache dell'ultima label normalizzata. resolveByLabel(), Route e Split
+     * interrogano molti token consecutivi sulla stessa String: la conversione
+     * in minuscolo viene quindi eseguita una sola volta.
+     */
+    mutable String _cachedTokenSource;
+    mutable String _cachedTokenSourceLower;
+    mutable bool _tokenSourceCacheValid = false;
 
 
     // ========================================================================
@@ -2025,6 +2037,11 @@ private:
             bool hasWhite = false;
             bool hasMain = false;
 
+            std::vector<DomoIntrospection::Entity*> routeTargets;
+            routeTargets.reserve(
+                8U
+            );
+
 
             // ----------------------------------------------------------------
             // Analisi target
@@ -2051,7 +2068,7 @@ private:
                     continue;
 
 
-                const auto* target =
+                auto* target =
                     introspection.findEntity(
                         relation->targetArea
                     );
@@ -2059,6 +2076,10 @@ private:
                 if (!target)
                     continue;
 
+
+                routeTargets.push_back(
+                    target
+                );
 
                 if (!target->areaCfg)
                     continue;
@@ -2157,37 +2178,13 @@ private:
             // Tutti i target sono implementation details
             // ----------------------------------------------------------------
 
-            for (size_t r = 0;
-                 r < introspection.relationCount();
-                 r++)
+            for (auto* target : routeTargets)
             {
-                const auto* relation =
-                    introspection.getRelation(r);
-
-                if (!relation)
-                    continue;
-
-
-                if (relation->type !=
-                    DomoIntrospection::RelationType::ROUTE)
-                    continue;
-
-
-                if (relation->sourceArea !=
-                    source->area)
-                    continue;
-
-
-                DomoIntrospection::Entity* target =
-                    introspection.findEntity(
-                        relation->targetArea
-                    );
-
-                if (!target)
-                    continue;
-
-
-                target->implementationOnly = true;
+                if (target)
+                {
+                    target->implementationOnly =
+                        true;
+                }
             }
         }
     }
@@ -2291,6 +2288,9 @@ private:
 
 
             std::vector<int> group;
+            group.reserve(
+                sources.size()
+            );
 
             group.push_back(seed);
 
@@ -2910,13 +2910,27 @@ private:
         if (!entry)
             return false;
 
-        String source(text);
+        if (
+            !_tokenSourceCacheValid ||
+            _cachedTokenSource != text
+        )
+        {
+            _cachedTokenSource =
+                text;
 
-        source.toLowerCase();
+            _cachedTokenSourceLower =
+                text;
+
+            _cachedTokenSourceLower.toLowerCase();
+            _tokenSourceCacheValid = true;
+        }
+
+        const String& source =
+            _cachedTokenSourceLower;
 
         for (size_t i = 0;
              i < entry->wordCount;
-             i++)
+             ++i)
         {
             const char* word =
                 entry->words[i];
@@ -2925,7 +2939,6 @@ private:
                 continue;
 
             String needle(word);
-
             needle.toLowerCase();
 
             if (entry->wholeWord)
@@ -2937,13 +2950,11 @@ private:
                     return true;
                 }
             }
-            else
+            else if (
+                source.indexOf(needle) >= 0
+            )
             {
-                if (source.indexOf(
-                        needle) >= 0)
-                {
-                    return true;
-                }
+                return true;
             }
         }
 

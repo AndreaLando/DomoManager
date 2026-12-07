@@ -17,6 +17,9 @@
    
 #include <Arduino.h>
 #include <PubSubClient.h>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include "DMEthernet.hpp"
 
 
@@ -1850,9 +1853,11 @@ private:
     InboundMessageCallback inboundMessageCallback;
     RawMessageCallback rawMessageCallback;
 
-    static MQTT* activeCallbackInstance;
+    inline static MQTT* activeCallbackInstance = nullptr;
 
     unsigned long lastReconnectAttempt;
+    bool lastConnectedState;
+    bool connectionStateInitialized;
 
 public:
 
@@ -1872,7 +1877,9 @@ public:
         backendImpl(nullptr),
         inboundMessageCallback(nullptr),
         rawMessageCallback(nullptr),
-        lastReconnectAttempt(0)
+        lastReconnectAttempt(0),
+        lastConnectedState(false),
+        connectionStateInitialized(false)
     {
     }
 
@@ -1944,8 +1951,14 @@ public:
 
     bool begin(int bufferSize=512)
     {
-        if (!clientCfg)
+        if (!clientCfg ||
+            !clientCfg->broker ||
+            clientCfg->broker[0] == '\0' ||
+            bufferSize < 128 ||
+            bufferSize > 65535)
+        {
             return false;
+        }
 
         mqtt.setServer(
             clientCfg->broker,
@@ -1953,7 +1966,19 @@ public:
         );
 
         mqtt.setCallback(mqttCallback);
-        mqtt.setBufferSize(bufferSize);
+
+        if (!mqtt.setBufferSize(
+                static_cast<uint16_t>(bufferSize)))
+        {
+            LOG_EF(
+                "MQTT",
+                "Impossibile allocare buffer MQTT: %d bytes",
+                bufferSize
+            );
+            return false;
+        }
+
+        activeCallbackInstance = this;
 
         if (!backendImpl)
         {
@@ -2043,23 +2068,44 @@ public:
 
     void loop()
     {
-        if (!mqtt.connected())
-        {
-            LOG_EF(
-                "MQTT",
-                "loop: NON CONNECTED state=%d eth.connected=%d",
-                mqtt.state(),
-                eth.connected() ? 1 : 0
-            );
+        const bool currentConnected =
+            mqtt.connected();
 
-            return;
+        if (!connectionStateInitialized ||
+            currentConnected != lastConnectedState)
+        {
+            connectionStateInitialized = true;
+            lastConnectedState = currentConnected;
+
+            if (currentConnected)
+            {
+                LOG_IF(
+                    "MQTT",
+                    "Client[%u] connesso",
+                    static_cast<unsigned>(clientIndex)
+                );
+            }
+            else
+            {
+                LOG_WF(
+                    "MQTT",
+                    "Client[%u] disconnesso state=%d eth=%d",
+                    static_cast<unsigned>(clientIndex),
+                    mqtt.state(),
+                    eth.connected() ? 1 : 0
+                );
+            }
         }
+
+        if (!currentConnected)
+            return;
 
         activeCallbackInstance = this;
 
-        mqtt.loop();
-
-        activeCallbackInstance = nullptr;
+        if (!mqtt.loop())
+        {
+            lastConnectedState = false;
+        }
     }
 
     bool connected() const
@@ -2102,8 +2148,12 @@ public:
         bool retained = false
     )
     {
-        if (!mqtt.connected())
+        if (!topic || topic[0] == '\0' ||
+            !payload ||
+            !mqtt.connected())
+        {
             return false;
+        }
 
         return mqtt.publish(
             topic,
@@ -2116,10 +2166,13 @@ public:
         const char* topic
     )
     {
-        if (!mqtt.connected())
+        if (!topic || topic[0] == '\0' ||
+            !mqtt.connected())
+        {
             return false;
+        }
 
-        bool ok = mqtt.subscribe(topic);
+        const bool ok = mqtt.subscribe(topic);
 
         LOG_IF(
             "MQTT",
@@ -2190,8 +2243,11 @@ public:
         size_t index
     ) const
     {
-        if (index >= deviceCount)
+        if (!devices ||
+            index >= deviceCount)
+        {
             return nullptr;
+        }
 
         return &devices[index];
     }
@@ -2779,13 +2835,6 @@ private:
         );
     }
 };
-
-
-// ============================================================
-// STATIC MEMBER
-// ============================================================
-
-MQTT* MQTT::activeCallbackInstance = nullptr;
 
 
 #endif

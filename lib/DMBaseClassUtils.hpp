@@ -25,7 +25,7 @@
 
 #include "DMSignal.hpp"
 #include "DMLogger.hpp"
-#include "DMOptaRTC.hpp"
+#include "DMRtc.hpp"
 
 
 class TimeManager {
@@ -45,7 +45,7 @@ public:
     }
 
     void updateFromEpoch(uint32_t epoch) {
-        rtc.applyEpoch(epoch);   // allinea OptaRTC
+        rtc.applyEpoch(epoch);   // allinea DMRtc
         lastEpoch = epoch;       // aggiorna fallback
         lastMillis = millis();
     }
@@ -78,10 +78,10 @@ public:
         return rtc.isTimeSynced();
     }
 
-    OptaRTC& getRTC() { return rtc; }
+    DMRtc& getRTC() { return rtc; }
 
 private:
-    OptaRTC rtc;
+    DMRtc rtc;
     time_t lastEpoch;
     unsigned long lastMillis;
 };
@@ -102,6 +102,8 @@ public:
     Group(String n, int size = 5, float sens = 0.1)
         : name(n), maxSize(size), threshold(sens)
     {
+        if (maxSize < 1)
+            maxSize = 1;
         if (maxSize > MAX_SIZE) {
             LOG_WF("Group", "maxSize=%d supera MAX_SIZE=%d, ridimensiono", maxSize, MAX_SIZE);
             maxSize = MAX_SIZE;
@@ -224,6 +226,7 @@ private:
 public:
 
     AverageCalculator() {
+        groups.reserve(MAX_GROUPS);
         for (int i = 0; i < MAX_GROUPS; i++)
             nameTable[i].index = -1;
     }
@@ -268,7 +271,9 @@ public:
 
         if (!g) {
             createGroup(groupName, 5, threshold);
-            g = findGroup(groupName);   // ora O(1)
+            if (groups.empty())
+                return;
+            g = &groups.back();
         }
 
         g->updateMeasurement(value);
@@ -613,8 +618,13 @@ public:
         uint32_t index =
             static_cast<uint16_t>(stage) * maxIps + ip;
 
+        const uint32_t startedAt = startTimes[index];
+        if (startedAt == 0)
+            return;
+        startTimes[index] = 0;
+
         uint32_t elapsed =
-            now - startTimes[index];
+            now - startedAt;
 
         if (elapsed > UINT16_MAX)
             elapsed = UINT16_MAX;
@@ -876,7 +886,11 @@ public:
     // CONSTRUCTOR
     // ============================================================
 
-    EventManager() = default;
+    EventManager()
+    {
+        // Evita riallocazioni durante la normale registrazione delle source.
+        consumers.reserve(16);
+    }
 
 
     // ============================================================
@@ -984,16 +998,11 @@ public:
         uint8_t source,
         int protocolId)
     {
-        for (auto& consumer : consumers)
-        {
-            if (consumer.id == source)
-            {
-                consumer.protocolId = protocolId;
-                return true;
-            }
-        }
-
-        return false;
+        const size_t index = static_cast<size_t>(source);
+        if (index >= consumers.size() || consumers[index].id != source)
+            return false;
+        consumers[index].protocolId = protocolId;
+        return true;
     }
 
 
@@ -1004,13 +1013,10 @@ public:
     int getProtocolId(
         uint8_t source) const
     {
-        for (const auto& consumer : consumers)
-        {
-            if (consumer.id == source)
-                return consumer.protocolId;
-        }
-
-        return -1;
+        const size_t index = static_cast<size_t>(source);
+        return (index < consumers.size() && consumers[index].id == source)
+            ? consumers[index].protocolId
+            : -1;
     }
 
 
@@ -1310,17 +1316,17 @@ private:
     bool updateExistingCoalesced(
         const Event& event)
     {
+        size_t index = eventHead;
         for (size_t i = 0;
              i < eventCount;
              ++i)
         {
-            const size_t index =
-                (eventHead + i) %
-                EVENT_QUEUE_SIZE;
-
-
             Event& queued =
                 eventQueue[index];
+
+            ++index;
+            if (index >= EVENT_QUEUE_SIZE)
+                index = 0;
 
 
             if (queued.source !=

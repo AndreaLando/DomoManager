@@ -4,6 +4,8 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <math.h>
+#include <stdio.h>
 
 #include "DMIntrospection.hpp"
 
@@ -608,6 +610,9 @@ public:
         // SERIALIZE
         // ------------------------------------------------------------
 
+        if (document.overflowed())
+            return false;
+
         String payload;
 
         payload.reserve(
@@ -748,14 +753,11 @@ public:
         const DomoIntrospection::Entity& entity,
         long value)
     {
-        const String payload(
-            value
-        );
-
-        return publishState(
-            entity,
-            payload.c_str()
-        );
+        char payload[24];
+        const int length = snprintf(payload, sizeof(payload), "%ld", value);
+        if (length <= 0 || static_cast<size_t>(length) >= sizeof(payload))
+            return false;
+        return publishState(entity, payload);
     }
 
 
@@ -768,17 +770,16 @@ public:
         float value,
         uint8_t decimals = 2)
     {
-        const String payload(
-            value,
-            static_cast<unsigned int>(
-                decimals
-            )
-        );
-
-        return publishState(
-            entity,
-            payload.c_str()
-        );
+        if (!isfinite(value))
+            return false;
+        const uint8_t safeDecimals = decimals <= 6U ? decimals : 6U;
+        char payload[48];
+        const int length = snprintf(payload, sizeof(payload), "%.*f",
+                                    static_cast<int>(safeDecimals),
+                                    static_cast<double>(value));
+        if (length <= 0 || static_cast<size_t>(length) >= sizeof(payload))
+            return false;
+        return publishState(entity, payload);
     }
 
 
@@ -1749,8 +1750,12 @@ private:
             hasText(
                 entity.runtimeEntry->id))
         {
+            const String runtimeId = sanitizeTopicPart(entity.runtimeEntry->id);
+            if (runtimeId.length() == 0)
+                return String();
+            topic.reserve(topic.length() + runtimeId.length() + 16U);
             topic += "/runtime/";
-            topic += entity.runtimeEntry->id;
+            topic += runtimeId;
             topic += "/state";
 
             return topic;
@@ -1782,8 +1787,12 @@ private:
             hasText(
                 entity.runtimeEntry->id))
         {
+            const String runtimeId = sanitizeTopicPart(entity.runtimeEntry->id);
+            if (runtimeId.length() == 0)
+                return String();
+            topic.reserve(topic.length() + runtimeId.length() + 14U);
             topic += "/runtime/";
-            topic += entity.runtimeEntry->id;
+            topic += runtimeId;
             topic += "/set";
 
             return topic;
@@ -1830,65 +1839,33 @@ private:
     static String sanitizeTopicPart(
         const char* source)
     {
-        String result =
-            source
-                ? source
-                : "";
-
-        result.toLowerCase();
-
-        for (size_t i = 0;
-             i < result.length();
-             ++i)
+        String result;
+        if (!source || source[0] == '\0')
+            return result;
+        result.reserve(strlen(source));
+        bool separatorPending = false;
+        for (const char* cursor = source; *cursor != '\0'; ++cursor)
         {
-            const char c =
-                result[i];
-
-            const bool valid =
+            char c = *cursor;
+            if (c >= 'A' && c <= 'Z')
+                c = static_cast<char>(c - 'A' + 'a');
+            const bool alphanumeric =
                 (c >= 'a' && c <= 'z') ||
-                (c >= '0' && c <= '9') ||
-                c == '_' ||
-                c == '-';
-
-            if (!valid)
+                (c >= '0' && c <= '9');
+            if (!alphanumeric && c != '-')
             {
-                result.setCharAt(
-                    i,
-                    '_'
-                );
+                separatorPending = result.length() > 0;
+                continue;
             }
+            if (separatorPending)
+            {
+                result += '_';
+                separatorPending = false;
+            }
+            result += c;
         }
-
-        while (result.indexOf(
-                   "__") >= 0)
-        {
-            result.replace(
-                "__",
-                "_"
-            );
-        }
-
-        while (result.length() > 0 &&
-               result[0] == '_')
-        {
-            result.remove(
-                0,
-                1
-            );
-        }
-
-        while (result.length() > 0 &&
-               result[result.length() - 1] == '_')
-        {
-            result.remove(
-                result.length() - 1,
-                1
-            );
-        }
-
         return result;
     }
-
 
     // ========================================================================
     // TEXT HELPERS

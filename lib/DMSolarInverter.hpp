@@ -32,7 +32,8 @@ public:
         Pending,
         Complete,
         Timeout,
-        Disconnected
+        Disconnected,
+        Overflow
     };
 
     virtual ~ISolarTransport() = default;
@@ -1193,7 +1194,8 @@ public:
 
             const QueryResult result =
                 pollTransaction(
-                    response
+                    response,
+                    now
                 );
 
             if (result == QueryResult::Pending)
@@ -1335,7 +1337,8 @@ public:
             commandStarted =
                 startTransaction(
                     command,
-                    false
+                    false,
+                    now
                 );
 
             /*
@@ -1503,7 +1506,8 @@ protected:
 
     virtual bool parseProtocolResponse(
         const String& command,
-        const String& response) = 0;
+        const String& response,
+        uint32_t now) = 0;
 
     //==================================================================
     // REGISTER COMMAND
@@ -1561,7 +1565,8 @@ protected:
 
     bool startTransaction(
         Diagnostics::Command& command,
-        bool discovery)
+        bool discovery,
+        uint32_t now)
     {
         if (!_started)
             return false;
@@ -1581,7 +1586,9 @@ protected:
         _transport.flushInput();
 
         _pendingTransaction.reset();
-
+        _pendingTransaction.rxFrame.reserve(
+            512U
+        );
         _pendingTransaction.active =
             true;
 
@@ -1598,7 +1605,7 @@ protected:
             command.framing;
 
         _pendingTransaction.startedAt =
-            millis();
+            now;
 
         _pendingTransaction.txDiagnostic =
             frameToHex(
@@ -1619,7 +1626,7 @@ protected:
                 txFrame.size()))
         {
             const uint32_t completedAt =
-                millis();
+                now;
 
             const uint32_t latency =
                 completedAt -
@@ -1684,7 +1691,8 @@ protected:
             parsed =
                 parseProtocolResponse(
                     commandName,
-                    response
+                    response,
+                    now
                 );
 
             if (!parsed && command)
@@ -1751,7 +1759,8 @@ protected:
 
             const QueryResult result =
                 pollTransaction(
-                    response
+                    response,
+                    now
                 );
 
             if (result == QueryResult::Pending)
@@ -1801,7 +1810,8 @@ protected:
 
             startTransaction(
                 command,
-                true
+                true,
+                now
             );
 
             return false;
@@ -1876,7 +1886,8 @@ protected:
     }
 
     QueryResult pollTransaction(
-        String& response)
+        String& response,
+        uint32_t now)
     {
         response =
             "";
@@ -1907,7 +1918,7 @@ protected:
         }
 
         const uint32_t completedAt =
-            millis();
+            now;
 
         const uint32_t latency =
             completedAt -
@@ -1949,6 +1960,37 @@ protected:
             _pendingTransaction.reset();
 
             return QueryResult::Timeout;
+        }
+
+        // ------------------------------------------------------
+        // FRAME OVERFLOW
+        // ------------------------------------------------------
+
+        if (
+            readResult ==
+            ISolarTransport::
+                SolarFrameReadResult::Overflow
+        )
+        {
+            registerResult(
+                commandInfo,
+                QueryResult::InvalidResponse,
+                "",
+                completedAt,
+                latency
+            );
+
+            recordFrame(
+                _pendingTransaction.command,
+                _pendingTransaction.txDiagnostic,
+                "",
+                QueryResult::InvalidResponse,
+                completedAt,
+                latency
+            );
+
+            _pendingTransaction.reset();
+            return QueryResult::InvalidResponse;
         }
 
         // ------------------------------------------------------
@@ -2095,6 +2137,25 @@ protected:
     {
         std::vector<String> values;
 
+        size_t estimatedTokenCount =
+            rawResponse.length() > 0
+                ? 1U
+                : 0U;
+
+        for (
+            size_t index = 0;
+            index < rawResponse.length();
+            ++index
+        )
+        {
+            if (rawResponse[index] == ' ')
+                ++estimatedTokenCount;
+        }
+
+        values.reserve(
+            estimatedTokenCount
+        );
+
         String response = rawResponse;
 
         trimResponse(response);
@@ -2123,12 +2184,12 @@ protected:
 
             if (separator < 0)
             {
-                values.push_back(
+                values.emplace_back(
                     response.substring(start));
                 break;
             }
 
-            values.push_back(
+            values.emplace_back(
                 response.substring(
                     start,
                     separator));
@@ -2898,16 +2959,16 @@ bool parseQPIRI(
     );
 
     grid.updatedAt =
-        millis();
+        now;
 
     output.updatedAt =
-        millis();
+        now;
 
     settings.valid =
         true;
 
     settings.updatedAt =
-        millis();
+        now;
 
     _snapshot.grid =
         grid;
@@ -3683,6 +3744,9 @@ private:
     void rebuildCommandDiagnostics()
     {
         _diagnostics.commands.clear();
+        _diagnostics.commands.reserve(
+            _commandDefinitions.size()
+        );
 
         for (const auto& definition :
             _commandDefinitions)
@@ -3719,8 +3783,8 @@ private:
             command.nextPollAt =
                 0;
 
-            _diagnostics.commands.push_back(
-                command
+            _diagnostics.commands.emplace_back(
+                std::move(command)
             );
         }
 
@@ -4354,6 +4418,9 @@ private:
             Diagnostics {};
 
         _commandDefinitions.clear();
+        _commandDefinitions.reserve(
+            32U
+        );
 
         _connected =
             false;
@@ -5068,10 +5135,9 @@ protected:
 
     bool parseProtocolResponse(
         const String& command,
-        const String& response) override
+        const String& response,
+        uint32_t now) override
     {
-        const uint32_t now =
-            millis();
 
         // ==========================================================
         // QA6248 REALTIME
@@ -6481,6 +6547,8 @@ class SerialSolarTransport :
     public ISolarTransport
 {
 private:
+    static constexpr size_t MAX_FRAME_SIZE =
+        512U;
 
     HardwareSerial&
         _serial;
@@ -6676,6 +6744,14 @@ public:
             _previousWasCR =
                 false;
 
+            if (frame.size() >= MAX_FRAME_SIZE)
+            {
+                resetFrameReader();
+                frame.clear();
+                return
+                    SolarFrameReadResult::Overflow;
+            }
+
             frame.push_back(
                 value
             );
@@ -6724,6 +6800,8 @@ class TcpSolarTransport :
     public ISolarTransport
 {
 private:
+    static constexpr size_t MAX_FRAME_SIZE =
+        512U;
 
     DMPlatform::Network::TCPClient&
         _client;
@@ -6980,6 +7058,14 @@ public:
 
             _previousWasCR =
                 false;
+
+            if (frame.size() >= MAX_FRAME_SIZE)
+            {
+                resetFrameReader();
+                frame.clear();
+                return
+                    SolarFrameReadResult::Overflow;
+            }
 
             frame.push_back(
                 value

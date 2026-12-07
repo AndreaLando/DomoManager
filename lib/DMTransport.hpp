@@ -19,6 +19,7 @@
 
 #include <Arduino.h>
 #include <functional>
+#include <utility>
 #include <String>
 
 #include "DMEthernet.hpp"
@@ -305,7 +306,6 @@ class HttpClientTransport :
     public IHttpTransport
 {
 private:
-
     enum class State : uint8_t
     {
         Idle,
@@ -313,37 +313,38 @@ private:
         Sending,
         WaitingResponse,
         Reading,
-        Completed,
         Error
     };
 
+    static constexpr size_t MAX_RESPONSE_HEADER_SIZE = 2048;
+    static constexpr size_t MAX_RESPONSE_BODY_SIZE = 8192;
+    static constexpr size_t MAX_CHUNKED_ENCODED_SIZE = 10240;
+
     DMEthernetClient client;
-
     HttpCallback callback;
-
     State state = State::Idle;
-
     bool online = false;
 
     String method;
     String url;
     String body;
-
     HttpCredentials credentials;
-
     String host;
     String path;
-
     String response;
 
     uint16_t port = 80;
-
     uint32_t timeoutMs = 2000;
-
     unsigned long stateStartedAt = 0;
 
-public:
+    bool headersParsed = false;
+    bool contentLengthKnown = false;
+    bool chunkedTransfer = false;
+    size_t bodyStart = 0;
+    size_t expectedBodyLength = 0;
+    int responseStatusCode = 0;
 
+public:
     explicit HttpClientTransport(
         uint32_t timeout = 2000)
         : timeoutMs(timeout)
@@ -366,364 +367,41 @@ public:
                 "WEBAPI-HTTP",
                 "Unable to start request: transport busy"
             );
-
             return false;
         }
 
         callback =
-            cb;
+            std::move(cb);
 
         timeoutMs =
             req.timeoutMs > 0
                 ? req.timeoutMs
                 : 2000UL;
 
-        return startRequest(
-            req.method,
-            req.url,
-            req.body,
-            req.credentials
-        );
+        if (
+            startRequest(
+                req.method,
+                req.url,
+                req.body,
+                req.credentials
+            )
+        )
+        {
+            return true;
+        }
+
+        callback =
+            nullptr;
+        return false;
     }
 
     void loop(
         unsigned long now) override
     {
-        String bodyResponse;
-
-        /*
-        * completeRequest() esegue reset(), che azzera
-        * callback. Conserviamo quindi una copia valida
-        * prima di avanzare la macchina a stati.
-        */
-        const HttpCallback completedCallback =
-            callback;
-
-        if (
-            !loopRequest(
-                now,
-                bodyResponse
-            )
-        )
-        {
-            return;
-        }
-
-        if (!completedCallback)
-        {
-            LOG_WF(
-                "WEBAPI-HTTP",
-                "HTTP response completed without callback"
-            );
-
-            return;
-        }
-
-        HttpResponse httpResponse;
-
-        httpResponse.success =
-            true;
-
-        /*
-        * Per ora il transport non estrae ancora lo status
-        * dalla status line HTTP.
-        */
-        httpResponse.statusCode =
-            200;
-
-        httpResponse.body =
-            bodyResponse;
-
-        completedCallback(
-            httpResponse
-        );
-    }
-
-    bool isBusy() const override
-    {
-        return state != State::Idle;
-    }
-
-    bool isOnline() const
-    {
-        return online;
-    }
-
-    void cancel() override
-    {
-        client.stop();
-
-        state =
-            State::Idle;
-
-        online =
-            false;
-
-        method =
-            "";
-
-        url =
-            "";
-
-        body =
-            "";
-
-        credentials =
-            HttpCredentials{};
-
-        host =
-            "";
-
-        path =
-            "";
-
-        response =
-            "";
-
-        port =
-            80;
-
-        stateStartedAt =
-            0;
-
-        callback =
-            nullptr;
-    }
-
-private:
-
-    bool startRequest(
-        const String& requestMethod,
-        const String& requestUrl,
-        const String& requestBody,
-        const HttpCredentials& requestCredentials)
-    {
-        if (isBusy())
-        {
-            return false;
-        }
-
-        method =
-            requestMethod;
-
-        method.toUpperCase();
-
-        url =
-            requestUrl;
-
-        body =
-            requestBody;
-
-        credentials =
-            requestCredentials;
-
-        response =
-            "";
-
-        response.reserve(
-            512
-        );
-
-        if (!parseUrl(url))
-        {
-            LOG_EF(
-                "WEBAPI-HTTP",
-                "Invalid URL: %s",
-                url.c_str()
-            );
-
-            reset();
-
-            return false;
-        }
-
-        state =
-            State::Connecting;
-
-        stateStartedAt =
-            millis();
-
-        return true;
-    }
-
-    bool isResponseComplete() const
-    {
-        // ====================================================
-        // HEADER TERMINATOR
-        // ====================================================
-
-        const int headerEnd =
-            response.indexOf(
-                "\r\n\r\n"
-            );
-
-        if (headerEnd < 0)
-        {
-            return false;
-        }
-
-        // ====================================================
-        // CONTENT-LENGTH
-        // ====================================================
-
-        int position =
-            0;
-
-        while (
-            position <
-            headerEnd
-        )
-        {
-            const int lineEnd =
-                response.indexOf(
-                    "\r\n",
-                    position
-                );
-
-            if (
-                lineEnd < 0 ||
-                lineEnd > headerEnd
-            )
-            {
-                break;
-            }
-
-            String line =
-                response.substring(
-                    position,
-                    lineEnd
-                );
-
-            position =
-                lineEnd + 2;
-
-            const int separator =
-                line.indexOf(
-                    ':'
-                );
-
-            if (separator <= 0)
-            {
-                continue;
-            }
-
-            String key =
-                line.substring(
-                    0,
-                    separator
-                );
-
-            String value =
-                line.substring(
-                    separator + 1
-                );
-
-            key.trim();
-            key.toLowerCase();
-
-            value.trim();
-
-            if (
-                key !=
-                "content-length"
-            )
-            {
-                continue;
-            }
-
-            const long parsedLength =
-                value.toInt();
-
-            if (parsedLength < 0)
-            {
-                return false;
-            }
-
-            const size_t contentLength =
-                static_cast<size_t>(
-                    parsedLength
-                );
-
-            const size_t bodyStart =
-                static_cast<size_t>(
-                    headerEnd + 4
-                );
-
-            if (
-                response.length() <
-                bodyStart
-            )
-            {
-                return false;
-            }
-
-            const size_t receivedBodyLength =
-                response.length() -
-                bodyStart;
-
-            return
-                receivedBodyLength >=
-                contentLength;
-        }
-
-        /*
-        * In assenza di Content-Length non possiamo dichiarare
-        * completa la risposta finché la connessione resta aperta.
-        */
-        return false;
-    }
-
-    bool completeRequest(
-        String& outResponse)
-    {
-        online =
-            true;
-
-        outResponse =
-            extractBody(
-                response
-            );
-
-        LOG_DF(
-            "WEBAPI-HTTP",
-            "HTTP response completed: "
-            "rawBytes=%u bodyBytes=%u",
-            static_cast<unsigned>(
-                response.length()
-            ),
-            static_cast<unsigned>(
-                outResponse.length()
-            )
-        );
-
-        /*
-        * loop() ha già salvato una copia della callback.
-        * reset() può quindi azzerare lo stato interno in
-        * sicurezza.
-        */
-        reset();
-
-        return true;
-    }
-
-    bool loopRequest(
-        unsigned long now,
-        String& outResponse)
-    {
         switch (state)
         {
-            // ====================================================
-            // IDLE
-            // ====================================================
-
             case State::Idle:
-            {
-                return false;
-            }
-
-            // ====================================================
-            // CONNECTING
-            // ====================================================
+                return;
 
             case State::Connecting:
             {
@@ -742,272 +420,798 @@ private:
 
                 LOG_DF(
                     "WEBAPI-HTTP",
-                    "Connect attempt: "
-                    "host=%s port=%u result=%u "
-                    "duration=%lu us",
+                    "Connect attempt: host=%s port=%u result=%u duration=%lu us",
                     host.c_str(),
-                    static_cast<unsigned>(
-                        port
-                    ),
-                    connected
-                        ? 1U
-                        : 0U,
+                    static_cast<unsigned>(port),
+                    connected ? 1U : 0U,
                     connectDurationUs
                 );
 
                 if (connected)
                 {
-                    state =
-                        State::Sending;
-
-                    stateStartedAt =
-                        now;
+                    state = State::Sending;
+                    stateStartedAt = now;
                 }
-                else if (
-                    expired(
-                        now
-                    )
-                )
+                else if (expired(now))
                 {
-                    fail(
-                        "Connection timeout"
-                    );
+                    fail("Connection timeout");
                 }
-
                 break;
             }
-
-            // ====================================================
-            // SENDING
-            // ====================================================
 
             case State::Sending:
-            {
-                LOG_DF(
-                    "WEBAPI-HTTP",
-                    "Sending request: "
-                    "method=%s host=%s port=%u "
-                    "path=%s auth=%u",
-                    method.c_str(),
-                    host.c_str(),
-                    static_cast<unsigned>(
-                        port
-                    ),
-                    path.c_str(),
-                    credentials.isConfigured()
-                        ? 1U
-                        : 0U
-                );
-
                 sendHeaders();
-
-                state =
-                    State::WaitingResponse;
-
-                stateStartedAt =
-                    now;
-
+                state = State::WaitingResponse;
+                stateStartedAt = now;
                 break;
-            }
-
-            // ====================================================
-            // WAITING RESPONSE
-            // ====================================================
 
             case State::WaitingResponse:
-            {
-                const int availableBytes =
-                    client.available();
-
-                if (availableBytes > 0)
-                {
-                    LOG_DF(
-                        "WEBAPI-HTTP",
-                        "Response data available: bytes=%d",
-                        availableBytes
-                    );
-
-                    state =
-                        State::Reading;
-
-                    stateStartedAt =
-                        now;
-
-                    readAvailable();
-
-                    /*
-                    * Completa immediatamente quando header e body
-                    * indicati da Content-Length sono arrivati.
-                    */
-                    if (
-                        isResponseComplete()
-                    )
-                    {
-                        return completeRequest(
-                            outResponse
-                        );
-                    }
-
-                    if (
-                        !client.connected() &&
-                        response.length() > 0
-                    )
-                    {
-                        return completeRequest(
-                            outResponse
-                        );
-                    }
-                }
-                else if (
-                    !client.connected()
-                )
-                {
-                    if (response.length() > 0)
-                    {
-                        return completeRequest(
-                            outResponse
-                        );
-                    }
-
-                    fail(
-                        "Connection closed without response"
-                    );
-                }
-                else if (
-                    expired(
-                        now
-                    )
-                )
-                {
-                    fail(
-                        "Response timeout"
-                    );
-                }
-
-                break;
-            }
-
-            // ====================================================
-            // READING
-            // ====================================================
-
             case State::Reading:
             {
                 const size_t previousLength =
                     response.length();
 
-                readAvailable();
-
-                if (
-                    response.length() >
-                    previousLength
-                )
+                if (client.available() > 0)
                 {
-                    stateStartedAt =
-                        now;
-                }
+                    state = State::Reading;
+                    readAvailable();
 
-                /*
-                * Non attendiamo la chiusura TCP quando il
-                * Content-Length dimostra che la risposta è
-                * completa.
-                */
-                if (
-                    isResponseComplete()
-                )
-                {
-                    return completeRequest(
-                        outResponse
-                    );
-                }
-
-                if (
-                    !client.connected()
-                )
-                {
-                    if (response.length() > 0)
+                    if (response.length() > previousLength)
                     {
-                        return completeRequest(
-                            outResponse
-                        );
+                        stateStartedAt = now;
+                    }
+                }
+
+                if (
+                    !headersParsed &&
+                    !tryParseResponseHeaders()
+                )
+                {
+                    if (
+                        response.length() >
+                        MAX_RESPONSE_HEADER_SIZE
+                    )
+                    {
+                        fail("Response headers too large");
+                        break;
+                    }
+                }
+
+                if (headersParsed)
+                {
+                    const size_t receivedBodyLength =
+                        response.length() >= bodyStart
+                            ? response.length() - bodyStart
+                            : 0;
+
+                    if (
+                        receivedBodyLength >
+                        (
+                            chunkedTransfer
+                                ? MAX_CHUNKED_ENCODED_SIZE
+                                : MAX_RESPONSE_BODY_SIZE
+                        )
+                    )
+                    {
+                        fail("Response body too large");
+                        break;
+                    }
+
+                    if (isResponseComplete())
+                    {
+                        completeRequest();
+                        return;
+                    }
+                }
+
+                if (!client.connected())
+                {
+                    if (
+                        headersParsed &&
+                        !contentLengthKnown &&
+                        !chunkedTransfer
+                    )
+                    {
+                        completeRequest();
+                        return;
                     }
 
                     fail(
-                        "Connection closed without response"
+                        response.length() > 0
+                            ? "Connection closed with incomplete response"
+                            : "Connection closed without response"
                     );
-
                     break;
                 }
 
+                if (expired(now))
+                {
+                    fail(
+                        state == State::Reading
+                            ? "Read timeout"
+                            : "Response timeout"
+                    );
+                }
+                break;
+            }
+
+            case State::Error:
+                dispatchError();
+                break;
+        }
+    }
+
+    bool isBusy() const override
+    {
+        return state != State::Idle;
+    }
+
+    bool isOnline() const
+    {
+        return online;
+    }
+
+    void cancel() override
+    {
+        client.stop();
+        resetState();
+    }
+
+private:
+    bool startRequest(
+        const String& requestMethod,
+        const String& requestUrl,
+        const String& requestBody,
+        const HttpCredentials& requestCredentials)
+    {
+        if (isBusy())
+            return false;
+
+        method = requestMethod;
+        method.toUpperCase();
+        url = requestUrl;
+        body = requestBody;
+        credentials = requestCredentials;
+
+        resetResponseState();
+        response.reserve(512);
+
+        if (!parseUrl(url))
+        {
+            LOG_EF(
+                "WEBAPI-HTTP",
+                "Invalid URL: %s",
+                url.c_str()
+            );
+            resetState();
+            return false;
+        }
+
+        state = State::Connecting;
+        stateStartedAt = millis();
+        return true;
+    }
+
+    void resetResponseState()
+    {
+        response = "";
+        headersParsed = false;
+        contentLengthKnown = false;
+        chunkedTransfer = false;
+        bodyStart = 0;
+        expectedBodyLength = 0;
+        responseStatusCode = 0;
+    }
+
+    bool tryParseResponseHeaders()
+    {
+        const int headerEnd =
+            response.indexOf("\r\n\r\n");
+
+        if (headerEnd < 0)
+            return false;
+
+        if (
+            static_cast<size_t>(headerEnd + 4) >
+            MAX_RESPONSE_HEADER_SIZE
+        )
+        {
+            fail("Response headers too large");
+            return false;
+        }
+
+        const int statusLineEnd =
+            response.indexOf("\r\n");
+
+        if (
+            statusLineEnd <= 0 ||
+            statusLineEnd > headerEnd
+        )
+        {
+            fail("Invalid HTTP status line");
+            return false;
+        }
+
+        const int firstSpace =
+            response.indexOf(' ');
+
+        if (
+            firstSpace <= 0 ||
+            firstSpace >= statusLineEnd
+        )
+        {
+            fail("Invalid HTTP status line");
+            return false;
+        }
+
+        int statusPosition =
+            firstSpace + 1;
+
+        while (
+            statusPosition < statusLineEnd &&
+            response[statusPosition] == ' '
+        )
+        {
+            ++statusPosition;
+        }
+
+        int statusCode = 0;
+        int statusDigits = 0;
+
+        while (
+            statusPosition < statusLineEnd &&
+            response[statusPosition] >= '0' &&
+            response[statusPosition] <= '9'
+        )
+        {
+            statusCode =
+                statusCode * 10 +
+                (response[statusPosition] - '0');
+            ++statusPosition;
+            ++statusDigits;
+        }
+
+        if (statusDigits != 3)
+        {
+            fail("Invalid HTTP status code");
+            return false;
+        }
+
+        responseStatusCode =
+            statusCode;
+
+        int position =
+            statusLineEnd + 2;
+
+        while (position < headerEnd)
+        {
+            const int lineEnd =
+                response.indexOf(
+                    "\r\n",
+                    position
+                );
+
+            if (
+                lineEnd < 0 ||
+                lineEnd > headerEnd
+            )
+            {
+                fail("Malformed HTTP headers");
+                return false;
+            }
+
+            const int separator =
+                response.indexOf(
+                    ':',
+                    position
+                );
+
+            if (
+                separator > position &&
+                separator < lineEnd
+            )
+            {
                 if (
-                    expired(
-                        now
+                    equalsIgnoreCaseRange(
+                        response,
+                        position,
+                        separator,
+                        "Content-Length"
                     )
                 )
                 {
-                    if (response.length() > 0)
-                    {
-                        LOG_WF(
-                            "WEBAPI-HTTP",
-                            "Completing response after read timeout: "
-                            "bytes=%u",
-                            static_cast<unsigned>(
-                                response.length()
-                            )
-                        );
+                    size_t parsedLength = 0;
 
-                        return completeRequest(
-                            outResponse
-                        );
+                    if (
+                        !parseUnsignedRange(
+                            response,
+                            separator + 1,
+                            lineEnd,
+                            parsedLength
+                        ) ||
+                        parsedLength >
+                            MAX_RESPONSE_BODY_SIZE
+                    )
+                    {
+                        fail("Invalid Content-Length");
+                        return false;
                     }
 
-                    fail(
-                        "Read timeout"
-                    );
+                    contentLengthKnown = true;
+                    expectedBodyLength = parsedLength;
                 }
-
-                break;
-            }
-
-            // ====================================================
-            // COMPLETED
-            // ====================================================
-
-            case State::Completed:
-            {
-                return completeRequest(
-                    outResponse
-                );
-            }
-
-            // ====================================================
-            // ERROR
-            // ====================================================
-
-            case State::Error:
-            {
-                const HttpCallback errorCallback =
-                    callback;
-
-                reset();
-
-                if (errorCallback)
+                else if (
+                    equalsIgnoreCaseRange(
+                        response,
+                        position,
+                        separator,
+                        "Transfer-Encoding"
+                    ) &&
+                    rangeContainsIgnoreCase(
+                        response,
+                        separator + 1,
+                        lineEnd,
+                        "chunked"
+                    )
+                )
                 {
-                    HttpResponse errorResponse;
-
-                    errorResponse.success =
-                        false;
-
-                    errorResponse.statusCode =
-                        -1;
-
-                    errorCallback(
-                        errorResponse
-                    );
+                    chunkedTransfer = true;
                 }
+            }
 
+            position =
+                lineEnd + 2;
+        }
+
+        if (
+            chunkedTransfer &&
+            contentLengthKnown
+        )
+        {
+            contentLengthKnown = false;
+            expectedBodyLength = 0;
+        }
+
+        bodyStart =
+            static_cast<size_t>(
+                headerEnd + 4
+            );
+
+        if (contentLengthKnown)
+        {
+            response.reserve(
+                bodyStart +
+                expectedBodyLength
+            );
+        }
+
+        headersParsed = true;
+        return true;
+    }
+
+    bool isResponseComplete() const
+    {
+        if (!headersParsed)
+            return false;
+
+        const size_t receivedBodyLength =
+            response.length() - bodyStart;
+
+        if (contentLengthKnown)
+        {
+            return
+                receivedBodyLength >=
+                expectedBodyLength;
+        }
+
+        if (chunkedTransfer)
+        {
+            size_t decodedLength = 0;
+            return scanChunkedBody(
+                response,
+                bodyStart,
+                decodedLength
+            );
+        }
+
+        return false;
+    }
+
+    void completeRequest()
+    {
+        String responseBody;
+        bool decoded = true;
+
+        if (contentLengthKnown)
+        {
+            responseBody = response.substring(
+                bodyStart,
+                bodyStart + expectedBodyLength
+            );
+        }
+        else if (chunkedTransfer)
+        {
+            decoded = decodeChunkedBody(
+                response,
+                bodyStart,
+                responseBody
+            );
+        }
+        else
+        {
+            responseBody = response.substring(
+                bodyStart
+            );
+        }
+
+        if (!decoded)
+        {
+            fail("Invalid chunked response");
+            return;
+        }
+
+        const int statusCode =
+            responseStatusCode;
+
+        HttpCallback completedCallback =
+            std::move(callback);
+
+        client.stop();
+        resetState(false);
+        online = true;
+
+        if (!completedCallback)
+            return;
+
+        HttpResponse httpResponse;
+        httpResponse.statusCode = statusCode;
+        httpResponse.success =
+            statusCode >= 200 &&
+            statusCode < 300;
+        httpResponse.body =
+            std::move(responseBody);
+
+        completedCallback(httpResponse);
+    }
+
+    void dispatchError()
+    {
+        HttpCallback errorCallback =
+            std::move(callback);
+
+        client.stop();
+        resetState(false);
+
+        if (errorCallback)
+        {
+            HttpResponse errorResponse;
+            errorResponse.success = false;
+            errorResponse.statusCode = -1;
+            errorCallback(errorResponse);
+        }
+    }
+
+    static bool equalsIgnoreCaseRange(
+        const String& text,
+        int begin,
+        int end,
+        const char* expected)
+    {
+        if (!expected || begin < 0 || end < begin)
+            return false;
+
+        size_t expectedIndex = 0;
+
+        while (begin < end && expected[expectedIndex])
+        {
+            if (
+                tolower(
+                    static_cast<unsigned char>(text[begin])
+                ) !=
+                tolower(
+                    static_cast<unsigned char>(expected[expectedIndex])
+                )
+            )
+            {
+                return false;
+            }
+            ++begin;
+            ++expectedIndex;
+        }
+
+        return
+            begin == end &&
+            expected[expectedIndex] == '\0';
+    }
+
+    static bool rangeContainsIgnoreCase(
+        const String& text,
+        int begin,
+        int end,
+        const char* token)
+    {
+        if (!token || token[0] == '\0')
+            return false;
+
+        const size_t tokenLength =
+            strlen(token);
+
+        for (int position = begin; position < end; ++position)
+        {
+            size_t index = 0;
+
+            while (
+                index < tokenLength &&
+                position + static_cast<int>(index) < end &&
+                tolower(static_cast<unsigned char>(text[position + index])) ==
+                tolower(static_cast<unsigned char>(token[index]))
+            )
+            {
+                ++index;
+            }
+
+            if (index == tokenLength)
+                return true;
+        }
+
+        return false;
+    }
+
+    static bool parseUnsignedRange(
+        const String& text,
+        int begin,
+        int end,
+        size_t& value)
+    {
+        value = 0;
+
+        while (
+            begin < end &&
+            isspace(
+                static_cast<unsigned char>(text[begin])
+            )
+        )
+        {
+            ++begin;
+        }
+
+        while (
+            end > begin &&
+            isspace(
+                static_cast<unsigned char>(text[end - 1])
+            )
+        )
+        {
+            --end;
+        }
+
+        if (begin >= end)
+            return false;
+
+        for (int position = begin; position < end; ++position)
+        {
+            const char current =
+                text[position];
+
+            if (current < '0' || current > '9')
+                return false;
+
+            const size_t digit =
+                static_cast<size_t>(
+                    current - '0'
+                );
+
+            if (
+                value >
+                (static_cast<size_t>(-1) - digit) / 10U
+            )
+            {
+                return false;
+            }
+
+            value =
+                value * 10U +
+                digit;
+        }
+
+        return true;
+    }
+
+    static int hexadecimalValue(char value)
+    {
+        if (value >= '0' && value <= '9')
+            return value - '0';
+        if (value >= 'A' && value <= 'F')
+            return value - 'A' + 10;
+        if (value >= 'a' && value <= 'f')
+            return value - 'a' + 10;
+        return -1;
+    }
+
+    static bool parseChunkSizeRange(
+        const String& text,
+        size_t begin,
+        size_t end,
+        size_t& chunkSize)
+    {
+        chunkSize = 0;
+        size_t digits = 0;
+
+        while (
+            begin < end &&
+            isspace(
+                static_cast<unsigned char>(text[begin])
+            )
+        )
+        {
+            ++begin;
+        }
+
+        for (size_t position = begin; position < end; ++position)
+        {
+            const char current = text[position];
+
+            if (
+                current == ';' ||
+                current == ' ' ||
+                current == '\t'
+            )
+            {
                 break;
             }
+
+            const int digit =
+                hexadecimalValue(current);
+
+            if (digit < 0)
+                return false;
+
+            if (
+                chunkSize >
+                (static_cast<size_t>(-1) - static_cast<size_t>(digit)) / 16U
+            )
+            {
+                return false;
+            }
+
+            chunkSize =
+                chunkSize * 16U +
+                static_cast<size_t>(digit);
+            ++digits;
+        }
+
+        return digits > 0;
+    }
+
+    static bool scanChunkedBody(
+        const String& source,
+        size_t start,
+        size_t& decodedLength)
+    {
+        decodedLength = 0;
+        size_t position = start;
+
+        while (position < source.length())
+        {
+            const int sizeLineEnd =
+                source.indexOf(
+                    "\r\n",
+                    static_cast<unsigned int>(position)
+                );
+
+            if (sizeLineEnd < 0)
+                return false;
+
+            size_t chunkSize = 0;
+
+            if (
+                !parseChunkSizeRange(
+                    source,
+                    position,
+                    static_cast<size_t>(sizeLineEnd),
+                    chunkSize
+                )
+            )
+            {
+                return false;
+            }
+
+            position =
+                static_cast<size_t>(sizeLineEnd) + 2U;
+
+            if (chunkSize == 0)
+            {
+                return
+                    position + 2U <= source.length() &&
+                    source[position] == '\r' &&
+                    source[position + 1U] == '\n';
+            }
+
+            if (
+                decodedLength > MAX_RESPONSE_BODY_SIZE ||
+                chunkSize > MAX_RESPONSE_BODY_SIZE - decodedLength
+            )
+            {
+                return false;
+            }
+
+            if (
+                position + chunkSize + 2U >
+                source.length()
+            )
+            {
+                return false;
+            }
+
+            position += chunkSize;
+
+            if (
+                source[position] != '\r' ||
+                source[position + 1U] != '\n'
+            )
+            {
+                return false;
+            }
+
+            position += 2U;
+            decodedLength += chunkSize;
+        }
+
+        return false;
+    }
+
+    static bool decodeChunkedBody(
+        const String& source,
+        size_t start,
+        String& decoded)
+    {
+        size_t decodedLength = 0;
+
+        if (
+            !scanChunkedBody(
+                source,
+                start,
+                decodedLength
+            )
+        )
+        {
+            return false;
+        }
+
+        decoded = "";
+        decoded.reserve(decodedLength);
+
+        size_t position = start;
+
+        while (position < source.length())
+        {
+            const int sizeLineEnd =
+                source.indexOf(
+                    "\r\n",
+                    static_cast<unsigned int>(position)
+                );
+
+            size_t chunkSize = 0;
+            parseChunkSizeRange(
+                source,
+                position,
+                static_cast<size_t>(sizeLineEnd),
+                chunkSize
+            );
+
+            position =
+                static_cast<size_t>(sizeLineEnd) + 2U;
+
+            if (chunkSize == 0)
+                return true;
+
+            decoded += source.substring(
+                position,
+                position + chunkSize
+            );
+
+            position +=
+                chunkSize + 2U;
         }
 
         return false;
@@ -1015,70 +1219,96 @@ private:
 
     bool parseUrl(const String& value)
     {
-        String source = value;
+        int begin = 0;
+        int end = value.length();
 
-        source.trim();
-
-        if (source.length() == 0)
-            return false;
-
-        if (source.startsWith("https://"))
-            return false;
-
-        int hostStart = 0;
-
-        if (source.startsWith("http://"))
-            hostStart = 7;
-
-        const int pathStart =
-            source.indexOf('/', hostStart);
-
-        String authority;
-
-        if (pathStart < 0)
+        while (
+            begin < end &&
+            isspace(static_cast<unsigned char>(value[begin]))
+        )
         {
-            authority =
-                source.substring(hostStart);
+            ++begin;
+        }
 
-            path = "/";
+        while (
+            end > begin &&
+            isspace(static_cast<unsigned char>(value[end - 1]))
+        )
+        {
+            --end;
+        }
+
+        if (begin >= end)
+            return false;
+
+        if (
+            end - begin >= 8 &&
+            value.substring(begin, begin + 8).equalsIgnoreCase("https://")
+        )
+        {
+            return false;
+        }
+
+        if (
+            end - begin >= 7 &&
+            value.substring(begin, begin + 7).equalsIgnoreCase("http://")
+        )
+        {
+            begin += 7;
+        }
+
+        const int pathPosition =
+            value.indexOf('/', begin);
+
+        const int authorityEnd =
+            pathPosition >= 0 && pathPosition < end
+                ? pathPosition
+                : end;
+
+        int colon = -1;
+
+        for (int position = authorityEnd - 1; position > begin; --position)
+        {
+            if (value[position] == ':')
+            {
+                colon = position;
+                break;
+            }
+        }
+
+        if (colon > begin)
+        {
+            size_t parsedPort = 0;
+
+            if (
+                !parseUnsignedRange(
+                    value,
+                    colon + 1,
+                    authorityEnd,
+                    parsedPort
+                ) ||
+                parsedPort == 0 ||
+                parsedPort > 65535U
+            )
+            {
+                return false;
+            }
+
+            host = value.substring(begin, colon);
+            port = static_cast<uint16_t>(parsedPort);
         }
         else
         {
-            authority =
-                source.substring(
-                    hostStart,
-                    pathStart);
-
-            path =
-                source.substring(pathStart);
-        }
-
-        const int colon =
-            authority.lastIndexOf(':');
-
-        if (colon > 0)
-        {
-            host =
-                authority.substring(
-                    0,
-                    colon);
-
-            port =
-                authority
-                    .substring(colon + 1)
-                    .toInt();
-
-            if (port == 0)
-                port = 80;
-        }
-        else
-        {
-            host = authority;
+            host = value.substring(begin, authorityEnd);
             port = 80;
         }
 
-        host.trim();
+        path =
+            pathPosition >= 0 && pathPosition < end
+                ? value.substring(pathPosition, end)
+                : String("/");
 
+        host.trim();
         return host.length() > 0;
     }
 
@@ -1090,162 +1320,45 @@ private:
             "abcdefghijklmnopqrstuvwxyz"
             "0123456789+/";
 
-        const size_t inputLength =
-            input.length();
-
+        const size_t inputLength = input.length();
         String output;
+        output.reserve(((inputLength + 2U) / 3U) * 4U);
 
-        output.reserve(
-            (
-                (
-                    inputLength + 2
-                ) /
-                3
-            ) *
-            4
-        );
+        size_t index = 0;
 
-        size_t index =
-            0;
-
-        while (
-            index + 2 <
-            inputLength
-        )
+        while (index + 2U < inputLength)
         {
             const uint32_t value =
-                (
-                    static_cast<uint32_t>(
-                        static_cast<uint8_t>(
-                            input[index]
-                        )
-                    ) << 16
-                ) |
-                (
-                    static_cast<uint32_t>(
-                        static_cast<uint8_t>(
-                            input[index + 1]
-                        )
-                    ) << 8
-                ) |
-                static_cast<uint32_t>(
-                    static_cast<uint8_t>(
-                        input[index + 2]
-                    )
-                );
+                (static_cast<uint32_t>(static_cast<uint8_t>(input[index])) << 16) |
+                (static_cast<uint32_t>(static_cast<uint8_t>(input[index + 1U])) << 8) |
+                static_cast<uint32_t>(static_cast<uint8_t>(input[index + 2U]));
 
-            output +=
-                alphabet[
-                    (
-                        value >> 18
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                alphabet[
-                    (
-                        value >> 12
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                alphabet[
-                    (
-                        value >> 6
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                alphabet[
-                    value &
-                    0x3FU
-                ];
-
-            index +=
-                3;
+            output += alphabet[(value >> 18) & 0x3FU];
+            output += alphabet[(value >> 12) & 0x3FU];
+            output += alphabet[(value >> 6) & 0x3FU];
+            output += alphabet[value & 0x3FU];
+            index += 3U;
         }
 
-        const size_t remaining =
-            inputLength - index;
+        const size_t remaining = inputLength - index;
 
-        if (remaining == 1)
+        if (remaining > 0)
         {
-            const uint32_t value =
-                static_cast<uint32_t>(
-                    static_cast<uint8_t>(
-                        input[index]
-                    )
-                ) << 16;
+            uint32_t value =
+                static_cast<uint32_t>(static_cast<uint8_t>(input[index])) << 16;
 
-            output +=
-                alphabet[
-                    (
-                        value >> 18
-                    ) &
-                    0x3FU
-                ];
+            if (remaining == 2U)
+            {
+                value |=
+                    static_cast<uint32_t>(static_cast<uint8_t>(input[index + 1U])) << 8;
+            }
 
-            output +=
-                alphabet[
-                    (
-                        value >> 12
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                '=';
-
-            output +=
-                '=';
-        }
-        else if (remaining == 2)
-        {
-            const uint32_t value =
-                (
-                    static_cast<uint32_t>(
-                        static_cast<uint8_t>(
-                            input[index]
-                        )
-                    ) << 16
-                ) |
-                (
-                    static_cast<uint32_t>(
-                        static_cast<uint8_t>(
-                            input[index + 1]
-                        )
-                    ) << 8
-                );
-
-            output +=
-                alphabet[
-                    (
-                        value >> 18
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                alphabet[
-                    (
-                        value >> 12
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                alphabet[
-                    (
-                        value >> 6
-                    ) &
-                    0x3FU
-                ];
-
-            output +=
-                '=';
+            output += alphabet[(value >> 18) & 0x3FU];
+            output += alphabet[(value >> 12) & 0x3FU];
+            output += remaining == 2U
+                ? alphabet[(value >> 6) & 0x3FU]
+                : '=';
+            output += '=';
         }
 
         return output;
@@ -1253,122 +1366,57 @@ private:
 
     void sendHeaders()
     {
-        // ====================================================
-        // REQUEST LINE
-        // ====================================================
-
-        client.print(
-            method
+        LOG_DF(
+            "WEBAPI-HTTP",
+            "Sending request: method=%s host=%s port=%u path=%s auth=%u",
+            method.c_str(),
+            host.c_str(),
+            static_cast<unsigned>(port),
+            path.c_str(),
+            credentials.isConfigured() ? 1U : 0U
         );
 
-        client.print(
-            ' '
-        );
+        client.print(method);
+        client.print(' ');
+        client.print(path);
+        client.println(" HTTP/1.1");
 
-        client.print(
-            path
-        );
-
-        client.println(
-            " HTTP/1.1"
-        );
-
-        // ====================================================
-        // HOST
-        // ====================================================
-
-        client.print(
-            "Host: "
-        );
-
-        client.print(
-            host
-        );
+        client.print("Host: ");
+        client.print(host);
 
         if (port != 80)
         {
-            client.print(
-                ':'
-            );
-
-            client.print(
-                port
-            );
+            client.print(':');
+            client.print(port);
         }
 
         client.println();
 
-        // ====================================================
-        // HTTP BASIC AUTHENTICATION
-        // ====================================================
-
-        if (
-            credentials.isConfigured()
-        )
+        if (credentials.isConfigured())
         {
             String plainCredentials;
-
             plainCredentials.reserve(
-                strlen(
-                    credentials.username
-                ) +
-                1 +
-                (
-                    credentials.password
-                        ? strlen(
-                            credentials.password
-                        )
-                        : 0
-                )
+                strlen(credentials.username) +
+                1U +
+                (credentials.password ? strlen(credentials.password) : 0U)
             );
 
-            plainCredentials +=
-                credentials.username;
-
-            plainCredentials +=
-                ':';
+            plainCredentials += credentials.username;
+            plainCredentials += ':';
 
             if (credentials.password)
-            {
-                plainCredentials +=
-                    credentials.password;
-            }
+                plainCredentials += credentials.password;
 
             const String encodedCredentials =
-                EncodeBase64(
-                    plainCredentials
-                );
+                EncodeBase64(plainCredentials);
 
-            client.print(
-                "Authorization: Basic "
-            );
-
-            client.println(
-                encodedCredentials
-            );
-
-            /*
-            * Non stampa username, password o token Base64.
-            */
-            plainCredentials =
-                "";
+            client.print("Authorization: Basic ");
+            client.println(encodedCredentials);
+            plainCredentials = "";
         }
 
-        // ====================================================
-        // COMMON HEADERS
-        // ====================================================
-
-        client.println(
-            "Accept: */*"
-        );
-
-        client.println(
-            "Connection: close"
-        );
-
-        // ====================================================
-        // BODY
-        // ====================================================
+        client.println("Accept: */*");
+        client.println("Connection: close");
 
         if (
             method == "POST" ||
@@ -1376,26 +1424,13 @@ private:
             method == "PATCH"
         )
         {
-            client.println(
-                "Content-Type: application/json"
-            );
-
-            client.print(
-                "Content-Length: "
-            );
-
-            client.println(
-                body.length()
-            );
-
+            client.println("Content-Type: application/json");
+            client.print("Content-Length: ");
+            client.println(body.length());
             client.println();
 
             if (body.length() > 0)
-            {
-                client.print(
-                    body
-                );
-            }
+                client.print(body);
         }
         else
         {
@@ -1407,28 +1442,35 @@ private:
     {
         while (client.available())
         {
-            int c = client.read();
+            const int value = client.read();
 
-            if (c >= 0)
+            if (value < 0)
+                break;
+
+            response +=
+                static_cast<char>(value);
+
+            if (
+                !headersParsed &&
+                response.length() > MAX_RESPONSE_HEADER_SIZE
+            )
             {
-                response +=
-                    static_cast<char>(c);
+                return;
+            }
+
+            if (
+                headersParsed &&
+                response.length() - bodyStart >
+                    (
+                        chunkedTransfer
+                            ? MAX_CHUNKED_ENCODED_SIZE
+                            : MAX_RESPONSE_BODY_SIZE
+                    )
+            )
+            {
+                return;
             }
         }
-    }
-
-    static String extractBody(
-        const String& rawResponse)
-    {
-        const int separator =
-            rawResponse.indexOf(
-                "\r\n\r\n");
-
-        if (separator < 0)
-            return rawResponse;
-
-        return rawResponse.substring(
-            separator + 4);
     }
 
     bool expired(
@@ -1436,158 +1478,66 @@ private:
     {
         return
             static_cast<uint32_t>(
-                now - stateStartedAt)
-            >= timeoutMs;
+                now - stateStartedAt
+            ) >= timeoutMs;
     }
 
-    static const char* StateToString(
-        State value)
+    static const char* StateToString(State value)
     {
         switch (value)
         {
             case State::Idle:
                 return "Idle";
-
             case State::Connecting:
                 return "Connecting";
-
             case State::Sending:
                 return "Sending";
-
             case State::WaitingResponse:
                 return "WaitingResponse";
-
             case State::Reading:
                 return "Reading";
-
-            case State::Completed:
-                return "Completed";
-
             case State::Error:
                 return "Error";
-
             default:
                 return "Unknown";
         }
     }
 
-    void fail(
-        const char* reason)
+    void fail(const char* reason)
     {
-        const unsigned long now =
-            millis();
-
-        const unsigned long elapsedMs =
-            static_cast<unsigned long>(
-                now - stateStartedAt
-            );
-
-        const bool connected =
-            client.connected();
-
-        const int availableBytes =
-            client.available();
-
-        const char* currentState =
-            StateToString(
-                state
-            );
-
-        const char* failureReason =
-            reason
-                ? reason
-                : "HTTP error";
-
         LOG_EF(
             "WEBAPI-HTTP",
-            "%s: state=%s host=%s port=%u "
-            "method=%s path=%s "
-            "elapsed=%lu ms timeout=%lu ms "
-            "connected=%u available=%d "
-            "received=%u auth=%u",
-            failureReason,
-            currentState,
-            host.length() > 0
-                ? host.c_str()
-                : "",
-            static_cast<unsigned>(
-                port
-            ),
-            method.length() > 0
-                ? method.c_str()
-                : "",
-            path.length() > 0
-                ? path.c_str()
-                : "",
-            elapsedMs,
-            static_cast<unsigned long>(
-                timeoutMs
-            ),
-            connected
-                ? 1U
-                : 0U,
-            availableBytes,
-            static_cast<unsigned>(
-                response.length()
-            ),
-            credentials.isConfigured()
-                ? 1U
-                : 0U
+            "%s: state=%s host=%s port=%u received=%u",
+            reason ? reason : "HTTP error",
+            StateToString(state),
+            host.c_str(),
+            static_cast<unsigned>(port),
+            static_cast<unsigned>(response.length())
         );
 
         client.stop();
-
-        /*
-        * Non chiamiamo reset() qui.
-        *
-        * Lo stato Error deve restare visibile a loopRequest(),
-        * che genererà la HttpResponse di fallimento e invocherà
-        * la callback del DeviceMessageEngine.
-        */
-        state =
-            State::Error;
+        state = State::Error;
     }
 
-    void reset()
+    void resetState(bool clearCallback = true)
     {
-        client.stop();
+        state = State::Idle;
+        online = false;
+        method = "";
+        url = "";
+        body = "";
+        credentials = HttpCredentials{};
+        host = "";
+        path = "";
+        port = 80;
+        stateStartedAt = 0;
+        resetResponseState();
 
-        state =
-            State::Idle;
-
-        method =
-            "";
-
-        url =
-            "";
-
-        body =
-            "";
-
-        credentials =
-            HttpCredentials{};
-
-        host =
-            "";
-
-        path =
-            "";
-
-        response =
-            "";
-
-        port =
-            80;
-
-        stateStartedAt =
-            0;
-
-        callback =
-            nullptr;
+        if (clearCallback)
+            callback = nullptr;
     }
 };
-   
-   
+
 // ============================================================================
 // HTTP SERVER TRANSPORT
 //

@@ -22,7 +22,6 @@
 
 #include <vector>
 #include <algorithm>
-#include <unordered_map>
 #include <unordered_set>
 
 #include "DMBaseClassCore.hpp"
@@ -66,6 +65,7 @@ public:
     std::vector<int> getNeverInitialized() const
     {
         std::vector<int> result;
+        result.reserve(initCount.size());
 
         for (int i = 0;
              i < static_cast<int>(initCount.size());
@@ -81,6 +81,7 @@ public:
     std::vector<int> getInitializedMultipleTimes() const
     {
         std::vector<int> result;
+        result.reserve(initCount.size());
 
         for (int i = 0;
              i < static_cast<int>(initCount.size());
@@ -220,6 +221,12 @@ public:
             nullptr
         )
     {
+        // Evita rehash e allocazioni durante le prime variazioni runtime.
+        if (items > 0)
+        {
+            _changed.reserve(items);
+        }
+
         // ========================================================
         // ALLOCAZIONE BUFFER
         // ========================================================
@@ -367,6 +374,18 @@ public:
         }
 
         tracker.registerInit(area);
+
+        if (areaToWrite != NO_AREA &&
+            !isValidArea(areaToWrite))
+        {
+            LOG_WFN(
+                "Buffer",
+                "SetElement: areaToWrite=%d fuori range per area=%d",
+                areaToWrite,
+                area
+            );
+            areaToWrite = NO_AREA;
+        }
 
         auto& info = _buffer[area];
 
@@ -925,13 +944,13 @@ public:
     // DIAGNOSTICS
     // ========================================================================
 
-    std::vector<int> getNeverInitialized()
+    std::vector<int> getNeverInitialized() const
     {
         return tracker.getNeverInitialized();
     }
 
 
-    std::vector<int> getInitializedMultipleTimes()
+    std::vector<int> getInitializedMultipleTimes() const
     {
         return tracker.getInitializedMultipleTimes();
     }
@@ -971,18 +990,16 @@ public:
                 "\n===== AREE NON MAPPATE ====="
             );
 
-            for (int area = 0;
-                 area < static_cast<int>(buf.size());
-                 ++area)
+            const auto unused =
+                buf.getNeverInitialized();
+
+            for (const int area : unused)
             {
-                if (buf.IsVirtual(area))
-                {
-                    Serial.print("Area ");
-                    Serial.print(area);
-                    Serial.print(" (");
-                    Serial.print(buf.GetName(area));
-                    Serial.println(")");
-                }
+                Serial.print("Area ");
+                Serial.print(area);
+                Serial.print(" (");
+                Serial.print(buf.GetName(area));
+                Serial.println(")");
             }
         }
 
@@ -1067,8 +1084,13 @@ private:
             return;
         }
 
-        _changed.insert(area);
-        monitor.onChanged(area);
+        const auto inserted =
+            _changed.insert(area);
+
+        if (inserted.second)
+        {
+            monitor.onChanged(area);
+        }
     }
 
 

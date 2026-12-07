@@ -1130,6 +1130,10 @@ public:
     // ADD
     // ---------------------------------------------------------
     void add(int mainArea, std::vector<int> outAreas = {}, unsigned long maxTime = 0) {
+        if (mainArea < 0 || mainArea >= MAX_AREAS) {
+            LOG_WF("SplitOutManager", "Main area fuori range: %d", mainArea);
+            return;
+        }
         if (splits.size() >= MAX_SPLITS) {
             LOG_WF("SplitOutManager", "MAX_SPLITS superato (%u)", MAX_SPLITS);
             return;
@@ -2832,8 +2836,8 @@ public:
 
     void add(int areaRead, std::vector<int> forwards = {})
     {
-        toggles.push_back({ ToggleSignal(), areaRead, forwards });
-        const size_t index = toggles.size() - 1;
+        // Prima costruisce le cache, poi trasferisce il vettore senza copiarlo.
+        const size_t index = toggles.size();
         cacheByArea[areaRead] = index;
 
         for (int forwardArea : forwards)
@@ -2841,6 +2845,8 @@ public:
             forwardAreasCache.insert(forwardArea);
             cacheByForwardArea[forwardArea] = index;
         }
+
+        toggles.push_back({ ToggleSignal(), areaRead, std::move(forwards) });
     }
 
     ToggleSignalItem* operator[](size_t index)
@@ -3018,6 +3024,8 @@ private:
 public:
     void load(const std::vector<RouteConfig>& config)
     {
+        routes.clear();
+        routes.reserve(config.size());
         for (const auto& route : config)
         {
             routes[route.triggerArea] =
@@ -3052,6 +3060,7 @@ public:
             if (routeCase.triggerValue != value)
                 continue;
 
+            actions.reserve(routeCase.actions.size());
             for (const RouteAction& action : routeCase.actions)
             {
                 if (action.targetArea < 0 ||

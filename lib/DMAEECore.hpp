@@ -445,6 +445,40 @@ public:
         return true;
     }
 
+    bool setSchemaMetadataAt(
+        size_t variableIndex, const char* label, const char* kind,
+        const char* group, const char* section, const char* zone,
+        const char* unit, const char* deviceClass,
+        bool numericRangeEnabled = false, float minimum = 0.0f,
+        float maximum = 100.0f, float step = 1.0f, uint8_t decimals = 0)
+    {
+        if (variableIndex >= vars.size() || !vars[variableIndex])
+            return false;
+
+        if (schemaMetadata.size() <= variableIndex)
+            schemaMetadata.resize(variableIndex + 1U);
+
+        SchemaMetadata& metadata = schemaMetadata[variableIndex];
+        copySchemaText(metadata.name, sizeof(metadata.name),
+            vars[variableIndex]->def.name.c_str());
+        copySchemaText(metadata.label, sizeof(metadata.label), label);
+        copySchemaText(metadata.kind, sizeof(metadata.kind), kind);
+        copySchemaText(metadata.group, sizeof(metadata.group), group);
+        copySchemaText(metadata.section, sizeof(metadata.section), section);
+        copySchemaText(metadata.zone, sizeof(metadata.zone), zone);
+        copySchemaText(metadata.unit, sizeof(metadata.unit), unit);
+        copySchemaText(metadata.deviceClass, sizeof(metadata.deviceClass), deviceClass);
+
+        metadata.numericRangeEnabled = numericRangeEnabled &&
+            isfinite(minimum) && isfinite(maximum) && isfinite(step) &&
+            maximum >= minimum && step > 0.0f;
+        metadata.minimum = metadata.numericRangeEnabled ? minimum : 0.0f;
+        metadata.maximum = metadata.numericRangeEnabled ? maximum : 100.0f;
+        metadata.step = metadata.numericRangeEnabled ? step : 1.0f;
+        metadata.decimals = metadata.numericRangeEnabled ? decimals : 0U;
+        return true;
+    }
+
     // Backward-compatible overload for existing peer applications.
     bool setSchemaMetadata(
         const char* variableName, const char* label, const char* kind,
@@ -474,7 +508,52 @@ public:
         return schemaMetadata.size();
     }
 
+    using VariableHandle = uint16_t;
+    static constexpr VariableHandle INVALID_VARIABLE_HANDLE =
+        static_cast<VariableHandle>(0xFFFFU);
+
     size_t size() const { return vars.size(); }
+
+    AEEVariableBase* getByHandle(VariableHandle handle)
+    {
+        const size_t index = static_cast<size_t>(handle);
+        return index < vars.size() ? vars[index] : nullptr;
+    }
+
+    const AEEVariableBase* getByHandle(VariableHandle handle) const
+    {
+        const size_t index = static_cast<size_t>(handle);
+        return index < vars.size() ? vars[index] : nullptr;
+    }
+
+    VariableHandle findHandle(const char* name) const
+    {
+        if (!name || name[0] == '\0')
+            return INVALID_VARIABLE_HANDLE;
+
+        for (size_t index = 0; index < vars.size(); ++index)
+        {
+            const AEEVariableBase* variable = vars[index];
+            if (variable && strcmp(variable->def.name.c_str(), name) == 0)
+            {
+                return index <= static_cast<size_t>(INVALID_VARIABLE_HANDLE - 1U)
+                    ? static_cast<VariableHandle>(index)
+                    : INVALID_VARIABLE_HANDLE;
+            }
+        }
+
+        return INVALID_VARIABLE_HANDLE;
+    }
+
+    AEEVariableBase* find(const char* name)
+    {
+        return getByHandle(findHandle(name));
+    }
+
+    const AEEVariableBase* find(const char* name) const
+    {
+        return getByHandle(findHandle(name));
+    }
 
     AEEVariableBase* find(const String& name)
     {

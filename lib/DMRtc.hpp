@@ -1,5 +1,5 @@
-#ifndef DMOPTARTC_HPP
-#define DMOPTARTC_HPP
+#ifndef DMRTC_HPP
+#define DMRTC_HPP
 
 /* ============================================================================
    SVILUPPATORE
@@ -17,7 +17,11 @@
 
 
 #include <Arduino.h>
+#include <array>
+#include <climits>
+#include <functional>
 #include <time.h>
+#include <utility>
 #include <vector>
 
 #include <NTPClient.h>
@@ -29,7 +33,7 @@
 #include "DMLogger.hpp"
 
 
-class OptaRTC {
+class DMRtc {
 private:
     inline static constexpr std::array<const char*, 3> NTP_SERVERS = {
         "pool.ntp.org",
@@ -41,6 +45,8 @@ private:
     RTCState rtcState = WAIT_WIFI;
 
     unsigned long lastAttempt = 0;
+    size_t ntpServerIndex = 0;
+    RTCState lastLoggedState = static_cast<RTCState>(-1);
         
     // --- AUTO RESYNC ---
     unsigned long autoResyncIntervalMs = 0;   // 0 = disabilitato
@@ -133,8 +139,9 @@ public:
         Software
     };
 
-    OptaRTC(Mode mode = Mode::Hardware)
-        : mode(mode)
+    DMRtc(Mode mode = Mode::Hardware)
+        : mode(mode),
+          impl(nullptr)
     {
         if (mode == Mode::Hardware) {
             impl = new ImplHardwareRTC();
@@ -143,9 +150,14 @@ public:
         }
     }
 
-    ~OptaRTC() {
+    ~DMRtc() {
         delete impl;
     }
+
+    DMRtc(const DMRtc&) = delete;
+    DMRtc& operator=(const DMRtc&) = delete;
+    DMRtc(DMRtc&&) = delete;
+    DMRtc& operator=(DMRtc&&) = delete;
 
     // ============================================================
     //  API PUBBLICA (identica per HW e SW)
@@ -157,19 +169,21 @@ public:
     bool beginEth()   { return impl->beginEth(); }
 
     bool syncNTP(const std::vector<String>& servers, unsigned long nowMs, int tz) {
-        static size_t index = 0;
+        (void)nowMs;
+
+        ntpServerIndex %= servers.size();
         
         if (servers.empty())
             return false;
 
-        const String& server = servers[index];
+        const String& server = servers[ntpServerIndex];
 
-        LOG_IF("NTP", "Tentativo NTP su %s (index=%u)", server.c_str(), index);
+        LOG_IF("NTP", "Tentativo NTP su %s (index=%u)", server.c_str(), static_cast<unsigned>(ntpServerIndex));
 
         time_t epoch = ntpClientSingle(server, tz);
 
         // Avanza al prossimo server per il ciclo successivo
-        index = (index + 1) % servers.size();
+        ntpServerIndex = (ntpServerIndex + 1) % servers.size();
 
         if (epoch == 0) {
             LOG_WF("NTP", "Fallito su %s", server.c_str());
@@ -200,7 +214,6 @@ public:
     void onEveryMonth (std::function<void()> cb) { impl->onEveryMonth(cb); }
 
     void loop(unsigned long now) {
-        static RTCState lastLoggedState = (RTCState)-1;
 
         if (rtcState != lastLoggedState) {
             //LOG_IF("RTC::loop", "STATE → %d", rtcState);
@@ -264,7 +277,7 @@ public:
                             ntpFailCount++;
                             LOG_WF("RTC", "[AUTO-RESYNC] Fallito (%d/%d)", ntpFailCount, MAX_FAILS);
 
-                            if (ntpFailCount >= MAX_FAILS) {
+                            if (ntpFailCount == MAX_FAILS) {
                                 LOG_WF("RTC", "[AUTO-RESYNC] TROPPI FALLIMENTI → forzo unsynced");
                                 forceUnsynced();
                             }
@@ -372,24 +385,29 @@ public:
 
     void logMode() {
         if (mode == Mode::Hardware)
-            LOG_IF("OptaRTC", "MODE = HARDWARE RTC");
+            LOG_IF("DMRtc", "MODE = HARDWARE RTC");
         else
-            LOG_IF("OptaRTC", "MODE = SOFTWARE RTC");
+            LOG_IF("DMRtc", "MODE = SOFTWARE RTC");
     }
 
     void setAutoResyncHours(int hours) {
         if (hours <= 0) {
             autoResyncIntervalMs = 0;
-            LOG_IF("OptaRTC", "Auto-resync DISABILITATO");
+            LOG_IF("DMRtc", "Auto-resync DISABILITATO");
             return;
         }
 
-        autoResyncIntervalMs = (unsigned long)hours * 3600UL * 1000UL;
+        if (static_cast<unsigned long>(hours) > ULONG_MAX / 3600000UL) {
+            autoResyncIntervalMs = 0;
+            LOG_WF("DMRtc", "Auto-resync non valido: overflow intervallo");
+            return;
+        }
+        autoResyncIntervalMs = static_cast<unsigned long>(hours) * 3600000UL;
         lastAutoResyncMs = millis();
-        LOG_IF("OptaRTC", "Auto-resync ogni %d ore (%lu ms)", hours, autoResyncIntervalMs);
+        LOG_IF("DMRtc", "Auto-resync ogni %d ore (%lu ms)", hours, autoResyncIntervalMs);
     }
 
-    String getDateTimeString() {
+    String getDateTimeString() const {
         time_t t = impl->getEpoch();
         if (t == 0) return "Invalid";
 
@@ -440,8 +458,8 @@ public:
             }
         }
 
-        void onEverySecond(std::function<void()> cb) { secondCb = cb; }
-        void onEveryMinute(std::function<void()> cb) { minuteCb = cb; }
+        void onEverySecond(std::function<void()> cb) { secondCb = std::move(cb); }
+        void onEveryMinute(std::function<void()> cb) { minuteCb = std::move(cb); }
         void onEveryHour  (std::function<void()> cb) { hourCb   = cb; }
         void onEveryDay   (std::function<void()> cb) { dayCb    = cb; }
         void onEveryWeek  (std::function<void()> cb) { weekCb   = cb; }
@@ -521,7 +539,10 @@ private:
             }
 
             // Imposta l’RTC hardware
-            forceSetTime(epoch);
+            if (!forceSetTime(epoch)) {
+                timeSynced = false;
+                return;
+            }
             lastEpoch = epoch;
 
             // ⭐ MASTER: epoch da SLAVE → valido subito
@@ -542,7 +563,6 @@ private:
         bool isTimeSynced() const override { return timeSynced && !rtcWarmup; }
 
         void update(unsigned long nowMs) override {
-            static unsigned long lastUpdateMs = 0;
             if (nowMs - lastUpdateMs < 200) return;
             lastUpdateMs = nowMs;
 
@@ -564,7 +584,7 @@ private:
             }
 
             if (hw == 0) {
-                LOG_WF("OptaRTC", "[HW] hw==0 DOPO WARMUP → IGNORO");
+                LOG_WF("DMRtc", "[HW] hw==0 DOPO WARMUP → IGNORO");
                 return;
             }
 
@@ -600,7 +620,7 @@ private:
                     if (time(nullptr) != 0)
                     {
                         LOG_IF(
-                            "OptaRTC",
+                            "DMRtc",
                             "[RTC] impostazione tempo OK dopo %d tentativi",
                             i + 1
                         );
@@ -612,13 +632,13 @@ private:
                 delay(100);
 
                 LOG_WF(
-                    "OptaRTC",
+                    "DMRtc",
                     "[RTC] RTC non pronto, retry..."
                 );
             }
 
             LOG_WF(
-                "OptaRTC",
+                "DMRtc",
                 "[RTC] ERRORE: impossibile impostare l'RTC"
             );
 
@@ -629,6 +649,7 @@ private:
         //  NTP (WiFi/Ethernet)
         // ============================================================
         bool timeSynced = false;
+        unsigned long lastUpdateMs = 0;
         bool rtcWarmup = false;
         int warmupCount = 0;
 
@@ -661,7 +682,7 @@ private:
             if (baseEpoch == 0) return 0;
 
             unsigned long now = millis();
-            unsigned long delta = (now >= baseMs) ? (now - baseMs) : 0;
+            const unsigned long delta = now - baseMs;
             return baseEpoch + delta / 1000;
         }
 

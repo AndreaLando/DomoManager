@@ -26,7 +26,7 @@
 #include "DMDeclares.h"
 
 // OPTA Platform
-#include "DMOPTAHStandby.hpp"
+#include "DMHotStandby.hpp"
 
 #define LOG_LEVEL LogLevel::INFO
 #include "DMLogger.hpp"
@@ -100,6 +100,14 @@ public:
     {
         inputs.clear();
         outputs.clear();
+
+        inputs.reserve(
+            cfg.inputs.size()
+        );
+
+        outputs.reserve(
+            cfg.outputs.size()
+        );
 
         events = &eventManager;
         inputSourceId = sourceId;
@@ -381,7 +389,7 @@ public:
     ModbusManager& getModbus() { return mdb; }
 
     void addToggle(int areaRead, std::vector<int> forwards = {}) {
-        toggles.add(areaRead, forwards);
+        toggles.add(areaRead, std::move(forwards));
     }
 
     void addThreshold(int area, int low, int high = -1) {
@@ -389,7 +397,7 @@ public:
     }
 
     void addSplit(int mainArea, std::vector<int> outAreas = {}, unsigned long maxTime = -1) {
-        splits.add(mainArea, outAreas, maxTime);
+        splits.add(mainArea, std::move(outAreas), maxTime);
     }
 };
 
@@ -525,21 +533,17 @@ public:
         const uint8_t newState =
             inError ? 1 : 0;
 
-        size_t affected = 0;
-        size_t changed = 0;
 
         for(size_t area=0; area<areaDevices.size(); ++area)
         {
             if(areaDevices[area] != &dev)
                 continue;
 
-            ++affected;
 
             if(areaErrors[area] == newState)
                 continue;
 
             areaErrors[area] = newState;
-            ++changed;
 
             if(callback)
             {
@@ -774,7 +778,8 @@ private:
         if (!t.spike)
             return;
 
-        const unsigned long now = millis();
+        const unsigned long now =
+            timeManager.nowMs();
         if (exec > t.maxSpike)
             t.maxSpike = exec;
         t.spikeCount++;
@@ -885,6 +890,10 @@ private:
         lastCheck = now;
 
         auto& ips = rt->ipManager.GetIps();
+
+        if (ips.empty())
+            return;
+
         bool restartIP = true;
         for (size_t i = 0; i < ips.size(); ++i) {
             const bool ipInError =

@@ -2718,25 +2718,33 @@ private:
     {
         value = 0;
 
-        if (!payload || length == 0)
+        if (!payload || length == 0 || length >= 64U)
             return false;
+
+        // Il payload MQTT non e necessariamente terminato da NUL.
+        // Le funzioni stringa lavorano su una copia locale delimitata.
+        char payloadBuffer[64];
+        memcpy(payloadBuffer, payload, length);
+        payloadBuffer[length] = '\0';
+
+        const char* safePayload = payloadBuffer;
 
         switch (entity.kind)
         {
             case DomoIntrospection::EntityKind::SWITCH:
             case DomoIntrospection::EntityKind::LIGHT:
             {
-                if (strcasecmp(payload, "ON") == 0 ||
-                    strcasecmp(payload, "TRUE") == 0 ||
-                    strcmp(payload, "1") == 0)
+                if (strcasecmp(safePayload, "ON") == 0 ||
+                    strcasecmp(safePayload, "TRUE") == 0 ||
+                    strcmp(safePayload, "1") == 0)
                 {
                     value = 1;
                     return true;
                 }
 
-                if (strcasecmp(payload, "OFF") == 0 ||
-                    strcasecmp(payload, "FALSE") == 0 ||
-                    strcmp(payload, "0") == 0)
+                if (strcasecmp(safePayload, "OFF") == 0 ||
+                    strcasecmp(safePayload, "FALSE") == 0 ||
+                    strcmp(safePayload, "0") == 0)
                 {
                     value = 0;
                     return true;
@@ -2747,8 +2755,8 @@ private:
 
             case DomoIntrospection::EntityKind::BUTTON:
             {
-                if (strcasecmp(payload, "PRESS") == 0 ||
-                    strcmp(payload, "1") == 0)
+                if (strcasecmp(safePayload, "PRESS") == 0 ||
+                    strcmp(safePayload, "1") == 0)
                 {
                     value = 1;
                     return true;

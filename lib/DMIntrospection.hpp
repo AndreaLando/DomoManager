@@ -2832,7 +2832,9 @@ private:
                 AutomationType::RULE;
 
             info.name =
-                dynamic->name;
+                dynamic->name
+                    ? dynamic->name
+                    : "dynamic";
 
             info.inputCount =
                 dynamic->inputAreaCount;

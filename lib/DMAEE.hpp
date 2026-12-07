@@ -26,6 +26,8 @@
 
 #include <Arduino.h>
 #include <vector>
+#include <limits.h>
+#include <math.h>
 
 #include "DMAEECore.hpp"
 #include "DMBuffers.hpp"

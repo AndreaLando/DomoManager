@@ -666,7 +666,7 @@ public:
             userCtx(nullptr),
             interval(ms),
             lastRun(0),
-            name(nullptr),
+            name(""),
             inputAreaCount(0),
             outputAreaCount(0)
         {
@@ -687,7 +687,7 @@ public:
             userCtx(ctx),
             interval(ms),
             lastRun(0),
-            name(nullptr),
+            name(""),
             inputAreaCount(0),
             outputAreaCount(0)
         {

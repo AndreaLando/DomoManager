@@ -21,6 +21,7 @@
 
 #include <Arduino.h>
 #include <math.h>
+#include <utility>
 
 #include "DMBaseClassCore.hpp"
 
@@ -486,10 +487,10 @@ public:
             name;
 
         signal.reader.readFn =
-            readFn;
+            std::move(readFn);
 
         storage.extraSignals.push_back(
-            signal);
+            std::move(signal));
 
         return true;
     }
@@ -1471,7 +1472,7 @@ private:
                 now;
 
             storage.alarms.push_back(
-                newAlarm);
+                std::move(newAlarm));
 
             if (active ||
                 forceNotify)
@@ -2187,7 +2188,8 @@ public:
         load.timing.minOffMs =
             secondsToMilliseconds(minOffSec);
 
-        storage.loads.push_back(load);
+        storage.loads.push_back(
+            std::move(load));
 
         return true;
     }
@@ -2358,9 +2360,9 @@ public:
             {
                 requestLoadState(
                     candidate->identity.name,
-                    false,
+                    true,
                     2,
-                    "superamento limite",
+                    "margine disponibile",
                     now,
                     true,
                     false,
@@ -6374,7 +6376,8 @@ public:
 
         limits.check(
             netWithBattery,
-            dynamicLimit);
+            dynamicLimit,
+            now);
 
         // ============================================================
         // 5. AUTOTUNING TEMPORIZZATO
@@ -6494,7 +6497,7 @@ private:
     // ============================================================
 
     float applyOptimizationMode(
-        float limit)
+        float limit) const
     {
         float out = limit;
 

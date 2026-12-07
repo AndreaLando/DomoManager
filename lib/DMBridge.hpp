@@ -356,11 +356,11 @@ public:
 
         LOG_IF(
             "BRIDGE::AEE::TX",
-            "Sending AEE update: seq=%lu payload=%s",
+            "Sending AEE update: seq=%lu bytes=%u",
             static_cast<unsigned long>(
                 sequence
             ),
-            state.pendingPayload.c_str()
+            static_cast<unsigned>(state.pendingPayload.length())
         );
 
         sendFunction(
@@ -3156,13 +3156,17 @@ inline bool BridgeProtocol::handleIncoming(
         switch (received.type)
         {
             case AEEVarType::BOOL:
+                if (!payload["value"].is<bool>()) return true;
                 received.booleanValue = payload["value"].as<bool>();
                 break;
             case AEEVarType::INT:
+                if (!payload["value"].is<int>()) return true;
                 received.integerValue = payload["value"].as<int>();
                 break;
             case AEEVarType::FLOAT:
+                if (!payload["value"].is<float>() && !payload["value"].is<int>()) return true;
                 received.floatValue = payload["value"].as<float>();
+                if (!isfinite(received.floatValue)) return true;
                 break;
             case AEEVarType::STRING:
             {
@@ -3229,8 +3233,7 @@ inline bool BridgeProtocol::handleIncoming(
                 );
             }
 
-            variable->lastChange =
-                0;
+
         }
     );
 

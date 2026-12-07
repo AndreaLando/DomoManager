@@ -586,7 +586,7 @@ public:
                 }
             }
 
-            if (!resolvedReader)
+            if (!resolvedReader && readerName.length() == 0)
             {
                 resolvedReader =
                     findUniqueReaderByDefinition(
@@ -651,6 +651,57 @@ public:
     }
 
 private:
+    bool isConfiguredReader(const AccessReader* candidate) const
+    {
+        if (!candidate || !_configuration.readers)
+            return false;
+        for (size_t i = 0; i < _configuration.readerCount; ++i)
+            if (&_configuration.readers[i] == candidate)
+                return true;
+        return false;
+    }
+
+    static String normalizeReaderName(const char* value)
+    {
+        String result = value ? value : "";
+        result.trim();
+        result.toLowerCase();
+        return result;
+    }
+
+    static String normalizeReaderName(const String& value)
+    {
+        return normalizeReaderName(value.c_str());
+    }
+
+    static bool constantTimeEquals(const String& left, const String& right)
+    {
+        const size_t leftLength = left.length();
+        const size_t rightLength = right.length();
+        const size_t maximum = leftLength > rightLength ? leftLength : rightLength;
+        uint8_t difference = static_cast<uint8_t>(leftLength ^ rightLength);
+        for (size_t i = 0; i < maximum; ++i)
+        {
+            const uint8_t a = i < leftLength ? static_cast<uint8_t>(left[i]) : 0U;
+            const uint8_t b = i < rightLength ? static_cast<uint8_t>(right[i]) : 0U;
+            difference |= static_cast<uint8_t>(a ^ b);
+        }
+        return difference == 0U;
+    }
+
+    static String maskedCardCode(const String& cardCode)
+    {
+        if (cardCode.length() == 0)
+            return String();
+        const size_t visible = cardCode.length() > 4U ? 4U : cardCode.length();
+        String result;
+        result.reserve(cardCode.length());
+        for (size_t i = 0; i < cardCode.length() - visible; ++i)
+            result += '*';
+        result += cardCode.substring(cardCode.length() - visible);
+        return result;
+    }
+
     static String normalizeCardCodeForComparison(
         const String& input)
     {
@@ -870,6 +921,11 @@ private:
     bool _initialized =
         false;
 
+    bool _validationInProgress =
+        false;
+
+    String _normalizedCommonCardCode;
+
     size_t _validReaderCount =
         0;
 
@@ -910,6 +966,8 @@ public:
     bool setup(
         const Config& config)
     {
+        if (_validationInProgress)
+            return false;
         reset();
 
         _configuration =
@@ -933,7 +991,8 @@ public:
         }
 
         if (
-            _configuration.defaultRelayIndex < 0
+            _configuration.defaultRelayIndex < 0 ||
+            _configuration.defaultRelayIndex > 255
         )
         {
             LOG_EF(
@@ -946,7 +1005,8 @@ public:
         }
 
         if (
-            _configuration.defaultRelayTime < 0
+            _configuration.defaultRelayTime < 0 ||
+            _configuration.defaultRelayTime > 3600
         )
         {
             LOG_EF(
@@ -1065,6 +1125,10 @@ public:
             );
         }
 
+        _normalizedCommonCardCode =
+            normalizeCardCodeForComparison(
+                _configuration.commonCardCode
+            );
         _initialized =
             true;
 
@@ -1095,6 +1159,9 @@ public:
 
     void reset()
     {
+        if (_validationInProgress)
+            return;
+        _normalizedCommonCardCode = "";
         _configuration =
             Config{};
 
@@ -1113,6 +1180,31 @@ public:
         const Request& request)
     {
         Decision decision;
+        if (_validationInProgress)
+        {
+            decision.result = Result::INVALID_REQUEST;
+            decision.message = "Validation already in progress";
+            return decision;
+        }
+        struct ValidationGuard
+        {
+            bool& flag;
+            explicit ValidationGuard(bool& value) : flag(value) { flag = true; }
+            ~ValidationGuard() { flag = false; }
+        } guard(_validationInProgress);
+        if (request.readerName.length() > 96U ||
+            request.readerAddress.length() > 96U ||
+            request.cardCode.length() > 128U ||
+            request.personName.length() > 128U ||
+            request.direction.length() > 32U ||
+            request.door.length() > 64U ||
+            request.timestamp.length() > 64U ||
+            request.rawPayload.length() > 4096U)
+        {
+            decision.result = Result::INVALID_REQUEST;
+            decision.message = "Request fields too long";
+            return decision;
+        }
 
         /*
         * Codice normalizzato per log, callback e diagnostica.
@@ -1194,6 +1286,14 @@ public:
         const AccessReader* reader =
             request.reader;
 
+        if (reader && !isConfiguredReader(reader))
+        {
+            decision.result = Result::READER_NOT_FOUND;
+            decision.message = "Reader not configured";
+            notify(request, decision);
+            return decision;
+        }
+
         if (!reader)
         {
             reader =
@@ -1217,6 +1317,24 @@ public:
                 decision
             );
 
+            return decision;
+        }
+
+        if (request.readerName.length() > 0 &&
+            normalizeReaderName(request.readerName) != normalizeReaderName(reader->name))
+        {
+            decision.result = Result::READER_NOT_FOUND;
+            decision.message = "Reader name mismatch";
+            notify(request, decision);
+            return decision;
+        }
+        if (request.readerAddress.length() > 0 && hasText(reader->readerAddress) &&
+            normalizeReaderAddress(request.readerAddress) !=
+                normalizeReaderAddress(String(reader->readerAddress)))
+        {
+            decision.result = Result::READER_NOT_FOUND;
+            decision.message = "Reader address mismatch";
+            notify(request, decision);
             return decision;
         }
 
@@ -1281,15 +1399,12 @@ public:
             )
         )
         {
-            const String comparableCommonCardCode =
-                normalizeCardCodeForComparison(
-                    _configuration.commonCardCode
-                );
-
             if (
-                comparableCommonCardCode.length() > 0 &&
-                comparableCardCode ==
-                    comparableCommonCardCode
+                _normalizedCommonCardCode.length() > 0 &&
+                constantTimeEquals(
+                    comparableCardCode,
+                    _normalizedCommonCardCode
+                )
             )
             {
                 authorize(
@@ -1327,15 +1442,11 @@ public:
 
         if (reader->readCardCode)
         {
-            const String expectedCardCode =
-                normalizeCode(
-                    reader->readCardCode()
-                );
+            String expectedCardCode;
+            resolveReaderCardCode(*reader, expectedCardCode);
 
             const String comparableExpectedCardCode =
-                normalizeCardCodeForComparison(
-                    expectedCardCode
-                );
+                normalizeCardCodeForComparison(expectedCardCode);
 
             if (
                 comparableExpectedCardCode.length() > 0 &&
@@ -1513,7 +1624,7 @@ public:
     size_t readerCount() const
     {
         return
-            _configuration.readers
+            (_initialized && _configuration.readers)
                 ? _configuration.readerCount
                 : 0;
     }
@@ -1535,6 +1646,7 @@ public:
         size_t index) const
     {
         if (
+            !_initialized ||
             !_configuration.readers ||
             index >= _configuration.readerCount
         )
@@ -1935,7 +2047,7 @@ private:
             )
                 ? definition->id
                 : "",
-            decision.cardCode.c_str(),
+            maskedCardCode(decision.cardCode).c_str(),
             decision.authorized
                 ? 1U
                 : 0U,

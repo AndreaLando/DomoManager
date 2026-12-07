@@ -23,7 +23,7 @@
 #include "DMAccessControl.hpp"
 #include "DMAEE.hpp"
 
-#include "DMHVAC.h"
+#include "DMHVAC.hpp"
 #include "DMWeather.hpp"
 #include "DMWiredSensors.hpp"
 

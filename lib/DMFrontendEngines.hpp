@@ -1130,12 +1130,66 @@ private:
         }
     }
 
+    // ============================================================
+    // INTROSPECTION CLIMATE CLASSIFICATION
+    //
+    // Climate is a semantic section, not an EntityGroup.  The previous
+    // implementation derived the schema section exclusively from group,
+    // therefore temperature, humidity and climate setpoint entities were
+    // exported as "zones" or "variables" and DomoKnob could not build the
+    // dedicated Climate menu.
+    //
+    // A composite CLIMATE entity is recognised here for completeness, while
+    // scalar SENSOR/NUMBER entities are recognised through the device class
+    // assigned by DomoSemanticResolver (temperature / humidity).
+    // ============================================================
+
+    static bool isClimateSchemaEntity(
+        const DomoIntrospection& introspection,
+        const DomoIntrospection::Entity& entity)
+    {
+        using Kind = DomoIntrospection::EntityKind;
+
+        if (entity.kind == Kind::CLIMATE)
+            return true;
+
+        // The HVAC model already owns the deterministic relationships between
+        // a climate zone and its scalar buffer areas.  Use those relationships
+        // instead of inferring setpoints from labels, names or units.
+        bool referencedByClimate = false;
+
+        introspection.forEachEntity(
+            [&referencedByClimate, &entity](
+                const DomoIntrospection::Entity& candidate)
+            {
+                if (
+                    referencedByClimate ||
+                    candidate.kind != Kind::CLIMATE
+                )
+                {
+                    return;
+                }
+
+                referencedByClimate =
+                    candidate.climate.setpointArea == entity.area ||
+                    candidate.climate.temperatureArea == entity.area ||
+                    candidate.climate.humidityArea == entity.area;
+            }
+        );
+
+        return referencedByClimate;
+    }
+
     static const char* resolveSchemaSection(
-        DomoIntrospection::EntityGroup group)
+        const DomoIntrospection& introspection,
+        const DomoIntrospection::Entity& entity)
     {
         using Group = DomoIntrospection::EntityGroup;
 
-        switch (group)
+        if (isClimateSchemaEntity(introspection, entity))
+            return "climate";
+
+        switch (entity.group)
         {
             case Group::PHYSICAL_DEVICE: return "zones";
             case Group::SECURITY:        return "security";
@@ -1218,7 +1272,10 @@ private:
                     label,
                     resolveSemanticKind(entity.kind),
                     resolveSemanticGroup(entity.group),
-                    resolveSchemaSection(entity.group),
+                    resolveSchemaSection(
+                        introspection,
+                        entity
+                    ),
                     resolveSchemaZone(entity),
                     entity.unit,
                     entity.deviceClass,
@@ -14582,16 +14639,14 @@ public:
         // Eseguiti un ciclo frontend sì e uno no.
         // ====================================================
 
+        updateFastServices(
+            now
+        );
+
         fastServicesCycle =
             !fastServicesCycle;
 
         if (fastServicesCycle)
-        {
-            updateFastServices(
-                now
-            );
-        }
-        else
         {
             processButton(now);
             processDeveloperMode();
@@ -14983,6 +15038,12 @@ public:
             static_cast<unsigned>(
                 introspection.entityCount()
             )
+        );
+
+        introspection.report();
+
+        semanticResolver.report(
+            introspection
         );
 
         result.success =

@@ -1205,11 +1205,17 @@ private:
 
 public:
     void setLastCycleDuration(int ipIdx, unsigned long duration) {
-        IPs[ipIdx].lastCycleDuration = duration;
+        if (ipIdx < 0 ||
+            ipIdx >= static_cast<int>(IPs.size()))
+            return;
+        IPs[static_cast<size_t>(ipIdx)].lastCycleDuration = duration;
     }
 
     unsigned long getLastCycleDuration(int ipIdx) const {
-        return IPs[ipIdx].lastCycleDuration;
+        if (ipIdx < 0 ||
+            ipIdx >= static_cast<int>(IPs.size()))
+            return 0;
+        return IPs[static_cast<size_t>(ipIdx)].lastCycleDuration;
     }
 
     // -------------------------
@@ -1242,22 +1248,26 @@ public:
                 std::vector<PriorityMgmt> tmpPriorities;
                 GetUsedPriorities(ip, prgDevices, tmpPriorities);
 
-                for (size_t j = 0; j < tmpPriorities.size(); j++) {
+                const size_t priorityCount =
+                    min(
+                        tmpPriorities.size(),
+                        newItem.Priority.Priorities.size()
+                    );
+                for (size_t j = 0; j < priorityCount; j++) {
                     newItem.Priority.Priorities[j].Base = tmpPriorities[j];
                     newItem.Priority.Priorities[j].Interrupted = false;
                 }
-                newItem.Priority.PrioritySize = tmpPriorities.size();
+                newItem.Priority.PrioritySize = priorityCount;
                 newItem.Priority.Index = 0;
                 
                 IPs.push_back(newItem);
             }
         }
 
-        static bool devicesByIPInitialized = false;
-        if (!devicesByIPInitialized) {
-            BuildDevicesByIP(prgDevices);
-            devicesByIPInitialized = true;
-        }
+        // La cache dipende dalla configurazione corrente dei device.
+        // BuildIps() e una fase di setup, quindi la ricostruzione non incide
+        // sul ciclo caldo Modbus e impedisce cache obsolete.
+        BuildDevicesByIP(prgDevices);
 
         return IPs.size();
     }
@@ -1316,7 +1326,10 @@ public:
     // Gestione errori migliorata
     // -------------------------
     void ReportError(int ipIdx, unsigned long now) {
-        auto &ip = IPs[ipIdx];
+        if (ipIdx < 0 ||
+            ipIdx >= static_cast<int>(IPs.size()))
+            return;
+        auto &ip = IPs[static_cast<size_t>(ipIdx)];
 
         LOG_EF(
                 "IpManager",
@@ -1333,7 +1346,7 @@ public:
         ip.lastErrorTime = now;
 
         // 1. Auto-esclusione dopo troppi errori totali
-        if (ip.Errors > config.maxErrorsBeforeExclude) {
+        if (ip.Errors >= config.maxErrorsBeforeExclude) {
             ip.state = IpState::EXCLUDED;
             LOG_WF("IpManager", "IP auto-escluso: %s", ip.IP.toString().c_str());
             return;
@@ -1359,7 +1372,10 @@ public:
     // Ripristino migliorato
     // -------------------------
     void ReportSuccess(int ipIdx) {
-        auto &ip = IPs[ipIdx];
+        if (ipIdx < 0 ||
+            ipIdx >= static_cast<int>(IPs.size()))
+            return;
+        auto &ip = IPs[static_cast<size_t>(ipIdx)];
 
         ip.consecutiveErrors = 0;
 
@@ -1382,7 +1398,10 @@ public:
     // Esclusione manuale
     // -------------------------
     void Exclude(int ipIdx) {
-        auto &ip = IPs[ipIdx];
+        if (ipIdx < 0 ||
+            ipIdx >= static_cast<int>(IPs.size()))
+            return;
+        auto &ip = IPs[static_cast<size_t>(ipIdx)];
         ip.state = IpState::EXCLUDED;
     }
 
@@ -2257,7 +2276,7 @@ private:
         auto& buf  = *buffer;
         auto& devs = *prgDevices;
 
-        const auto changed =
+        const auto& changed =
             buf.getChangedMap(true);
 
         if (changed.empty())
@@ -2845,7 +2864,7 @@ public:
                         area
                     );
 
-                if (areaToWrite <= 0)
+                if (areaToWrite < 0)
                     continue;
 
                 const Buffer::SourceInfo& entry =

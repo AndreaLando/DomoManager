@@ -40,6 +40,7 @@
 
 #include <deque>
 #include <functional>
+#include <utility>
 #include <vector>
 
 #include "DMTransport.hpp"
@@ -63,11 +64,11 @@ struct ParsedFields
 {
     std::vector<ParsedField> fields;
 
-    bool has(
+    const String* find(
         const char* key) const
     {
         if (!key)
-            return false;
+            return nullptr;
 
         for (const auto& field : fields)
         {
@@ -77,32 +78,29 @@ struct ParsedFields
                 )
             )
             {
-                return true;
+                return &field.value;
             }
         }
 
-        return false;
+        return nullptr;
+    }
+
+    bool has(
+        const char* key) const
+    {
+        return find(key) != nullptr;
     }
 
     String get(
         const char* key) const
     {
-        if (!key)
-            return "";
+        const String* value =
+            find(key);
 
-        for (const auto& field : fields)
-        {
-            if (
-                field.key.equalsIgnoreCase(
-                    key
-                )
-            )
-            {
-                return field.value;
-            }
-        }
-
-        return "";
+        return
+            value
+                ? *value
+                : String();
     }
 
     void clear()
@@ -122,10 +120,20 @@ struct ParsedResponse
 
     bool jsonValid = false;
 
-    DynamicJsonDocument json
+    /*
+     * Riferimento read-only al documento JSON persistente posseduto dal
+     * motore. Mantiene la compatibilita con i callback applicativi che
+     * ricevono const JsonDocument& senza creare una copia del documento.
+     * Il riferimento resta valido per tutta la vita del motore; il contenuto
+     * della risposta e garantito durante l'esecuzione di onResponse.
+     */
+    const JsonDocument& json;
+
+    explicit ParsedResponse(
+        const JsonDocument& document)
+        : json(document)
     {
-        4096
-    };
+    }
 };
 
 struct JsonResponse
@@ -350,6 +358,16 @@ private:
 
     PendingRequest pending;
 
+    /*
+     * Documento JSON riutilizzato tra le risposte.
+     * Viene azzerato prima di ogni parsing JSON e non viene allocato per
+     * risposte KEY_VALUE o RAW.
+     */
+    DynamicJsonDocument responseJson
+    {
+        4096
+    };
+
     // ========================================================================
     // RUNTIME LIMITS
     // ========================================================================
@@ -374,6 +392,7 @@ public:
         runtimes.clear();
         requestQueue.clear();
         pending = PendingRequest{};
+        responseJson.clear();
 
         if (
             !ctx.transport ||
@@ -723,7 +742,9 @@ private:
             response.c_str()
         );
 
-        ParsedResponse parsed;
+        ParsedResponse parsed(
+            responseJson
+        );
 
         bool correlated = true;
 
@@ -762,7 +783,7 @@ private:
                 parsed.jsonValid =
                     parseJson(
                         response,
-                        parsed.json
+                        responseJson
                     );
 
                 correlated =
@@ -815,9 +836,12 @@ private:
                     KEY_VALUE
         )
         {
+            const String* ack =
+                parsed.fields.find("ack");
+
             if (
-                parsed.fields.has("ack") &&
-                parsed.fields.get("ack") == "1"
+                ack &&
+                *ack == "1"
             )
             {
                 applyStateEvent(
@@ -827,8 +851,8 @@ private:
             }
 
             if (
-                parsed.fields.has("screen") ||
-                parsed.fields.has("cmd")
+                parsed.fields.find("screen") ||
+                parsed.fields.find("cmd")
             )
             {
                 applyStateEvent(
@@ -837,7 +861,7 @@ private:
                 );
             }
 
-            if (parsed.fields.has("key"))
+            if (parsed.fields.find("key"))
             {
                 applyStateEvent(
                     device,
@@ -1024,8 +1048,10 @@ private:
             return;
         }
 
-        const QueuedRequest queued =
-            requestQueue.front();
+        QueuedRequest queued =
+            std::move(
+                requestQueue.front()
+            );
 
         requestQueue.pop_front();
 
@@ -1467,25 +1493,24 @@ private:
                     url.length();
             }
 
-            const String prefix =
-                url.substring(
-                    0,
-                    valueStart
+            /*
+             * Oscuramento in-place: evita prefix, suffix e la ricostruzione
+             * completa della URL per ogni parametro sensibile.
+             */
+            for (
+                int index = valueStart;
+                index < valueEnd;
+                ++index
+            )
+            {
+                url.setCharAt(
+                    index,
+                    '*'
                 );
-
-            const String suffix =
-                url.substring(
-                    valueEnd
-                );
-
-            url =
-                prefix +
-                "***" +
-                suffix;
+            }
 
             searchPosition =
-                valueStart +
-                3;
+                valueEnd;
         }
     }
 
@@ -1517,8 +1542,16 @@ private:
             *device
         );
 
-        String url = "http://";
+        String url;
 
+        url.reserve(
+            7U +
+            strlen(device->host) +
+            path.length() +
+            8U
+        );
+
+        url = "http://";
         url += device->host;
 
         if (
@@ -1551,115 +1584,123 @@ private:
         String& value,
         const WebApiDevice& device) const
     {
-        int start = -1;
-
-        while (
-            (
-                start =
-                    value.indexOf("${")
-            ) >= 0
+        if (
+            value.length() == 0 ||
+            value.indexOf('$') < 0
         )
         {
-            const int end =
-                value.indexOf(
-                    '}',
-                    start + 2
-                );
-
-            if (end < 0)
-                break;
-
-            const String variable =
-                value.substring(
-                    start + 2,
-                    end
-                );
-
-            const String replacement =
-                resolvePlaceholder(
-                    device,
-                    variable
-                );
-
-            value =
-                value.substring(0, start) +
-                replacement +
-                value.substring(end + 1);
+            return;
         }
 
-        int position = 0;
+        String resolved;
+        resolved.reserve(
+            value.length() + 32U
+        );
 
-        while (
-            (
-                position =
-                    value.indexOf(
-                        '$',
-                        position
-                    )
-            ) >= 0
-        )
+        size_t position = 0;
+
+        while (position < value.length())
         {
-            /*
-             * I placeholder ${...} sono già stati elaborati.
-             */
-            if (
-                position + 1 <
-                value.length() &&
-                value[position + 1] == '{'
-            )
+            if (value[position] != '$')
             {
-                ++position;
+                resolved += value[position++];
                 continue;
             }
 
-            int end = position + 1;
+            const size_t markerPosition =
+                position;
 
-            while (
-                end < value.length()
+            size_t variableStart =
+                position + 1U;
+
+            size_t variableEnd =
+                variableStart;
+
+            bool braced =
+                false;
+
+            if (
+                variableStart < value.length() &&
+                value[variableStart] == '{'
             )
             {
-                const char c = value[end];
+                braced =
+                    true;
 
-                if (
-                    !isalnum(
-                        static_cast<unsigned char>(c)
-                    ) &&
-                    c != '_'
-                )
+                variableStart++;
+
+                const int closingBrace =
+                    value.indexOf(
+                        '}',
+                        static_cast<unsigned int>(
+                            variableStart
+                        )
+                    );
+
+                if (closingBrace < 0)
                 {
+                    resolved += value.substring(
+                        markerPosition
+                    );
                     break;
                 }
 
-                ++end;
+                variableEnd =
+                    static_cast<size_t>(
+                        closingBrace
+                    );
+            }
+            else
+            {
+                while (variableEnd < value.length())
+                {
+                    const char current =
+                        value[variableEnd];
+
+                    if (
+                        !isalnum(
+                            static_cast<unsigned char>(
+                                current
+                            )
+                        ) &&
+                        current != '_'
+                    )
+                    {
+                        break;
+                    }
+
+                    ++variableEnd;
+                }
             }
 
-            if (end == position + 1)
+            if (variableEnd == variableStart)
             {
+                resolved += '$';
                 ++position;
                 continue;
             }
 
             const String variable =
                 value.substring(
-                    position + 1,
-                    end
+                    variableStart,
+                    variableEnd
                 );
 
-            const String replacement =
+            resolved +=
                 resolvePlaceholder(
                     device,
                     variable
                 );
 
-            value =
-                value.substring(0, position) +
-                replacement +
-                value.substring(end);
-
-            position += replacement.length();
+            position =
+                braced
+                    ? variableEnd + 1U
+                    : variableEnd;
         }
-    }
 
+        value =
+            std::move(resolved);
+    }
 
     String resolvePlaceholder(
         const WebApiDevice& device,
@@ -1690,6 +1731,30 @@ private:
     {
         ParsedFields result;
 
+        size_t estimatedFields =
+            0;
+
+        for (
+            size_t index = 0;
+            index < response.length();
+            ++index
+        )
+        {
+            if (response[index] == '\n')
+            {
+                ++estimatedFields;
+            }
+        }
+
+        if (response.length() > 0)
+        {
+            ++estimatedFields;
+        }
+
+        result.fields.reserve(
+            estimatedFields
+        );
+
         int start = 0;
 
         while (start < response.length())
@@ -1703,43 +1768,102 @@ private:
             if (end < 0)
                 end = response.length();
 
-            String line =
-                response.substring(
-                    start,
-                    end
-                );
+            int lineStart =
+                start;
 
-            line.trim();
+            int lineEnd =
+                end;
 
-            start = end + 1;
+            start =
+                end + 1;
 
-            if (line.length() == 0)
+            while (
+                lineStart < lineEnd &&
+                isspace(
+                    static_cast<unsigned char>(
+                        response[lineStart]
+                    )
+                )
+            )
+            {
+                ++lineStart;
+            }
+
+            while (
+                lineEnd > lineStart &&
+                isspace(
+                    static_cast<unsigned char>(
+                        response[lineEnd - 1]
+                    )
+                )
+            )
+            {
+                --lineEnd;
+            }
+
+            if (lineStart >= lineEnd)
                 continue;
 
             const int separator =
-                line.indexOf('=');
+                response.indexOf(
+                    '=',
+                    lineStart
+                );
 
-            if (separator <= 0)
+            if (
+                separator <= lineStart ||
+                separator >= lineEnd
+            )
+            {
                 continue;
+            }
+
+            int keyEnd =
+                separator;
+
+            while (
+                keyEnd > lineStart &&
+                isspace(
+                    static_cast<unsigned char>(
+                        response[keyEnd - 1]
+                    )
+                )
+            )
+            {
+                --keyEnd;
+            }
+
+            int valueStart =
+                separator + 1;
+
+            while (
+                valueStart < lineEnd &&
+                isspace(
+                    static_cast<unsigned char>(
+                        response[valueStart]
+                    )
+                )
+            )
+            {
+                ++valueStart;
+            }
 
             ParsedField field;
 
             field.key =
-                line.substring(
-                    0,
-                    separator
+                response.substring(
+                    lineStart,
+                    keyEnd
                 );
 
             field.value =
-                line.substring(
-                    separator + 1
+                response.substring(
+                    valueStart,
+                    lineEnd
                 );
 
-            field.key.trim();
-            field.value.trim();
-
-            result.fields.push_back(
-                field
+            result.fields.emplace_back(
+                std::move(field)
             );
         }
 
@@ -2187,15 +2311,7 @@ private:
         const String& response,
         DynamicJsonDocument& doc)
     {
-        // ====================================================
-        // RESET DOCUMENT
-        // ====================================================
-
         doc.clear();
-
-        // ====================================================
-        // BASIC VALIDATION
-        // ====================================================
 
         if (response.length() == 0)
         {
@@ -2203,7 +2319,6 @@ private:
                 "WEBAPI",
                 "JSON response is empty"
             );
-
             return false;
         }
 
@@ -2214,33 +2329,22 @@ private:
         {
             LOG_WF(
                 "WEBAPI",
-                "JSON response too large: "
-                "bytes=%u limit=%u",
-                static_cast<unsigned>(
-                    response.length()
-                ),
-                static_cast<unsigned>(
-                    MAX_JSON_RESPONSE_SIZE
-                )
+                "JSON response too large: bytes=%u limit=%u",
+                static_cast<unsigned>(response.length()),
+                static_cast<unsigned>(MAX_JSON_RESPONSE_SIZE)
             );
-
             return false;
         }
 
-        // ====================================================
-        // BODY NORMALIZATION
-        // ====================================================
+        String decodedPayload;
 
-        String jsonPayload;
+        const String* source =
+            &response;
 
         bool chunked =
             false;
 
-        if (
-            IsChunkedBody(
-                response
-            )
-        )
+        if (IsChunkedBody(response))
         {
             chunked =
                 true;
@@ -2248,82 +2352,88 @@ private:
             if (
                 !DecodeChunkedBody(
                     response,
-                    jsonPayload
+                    decodedPayload
                 )
             )
             {
                 LOG_WF(
                     "WEBAPI",
-                    "Unable to decode chunked JSON: "
-                    "encodedBytes=%u",
-                    static_cast<unsigned>(
-                        response.length()
-                    )
+                    "Unable to decode chunked JSON: encodedBytes=%u",
+                    static_cast<unsigned>(response.length())
                 );
-
                 return false;
             }
-        }
-        else
-        {
-            jsonPayload =
-                response;
+
+            source =
+                &decodedPayload;
         }
 
-        // ====================================================
-        // TRIM WHITESPACE
-        // ====================================================
+        size_t begin =
+            0;
 
-        jsonPayload.trim();
+        size_t end =
+            source->length();
 
-        // ====================================================
-        // UTF-8 BOM
-        // ====================================================
-
-        if (
-            jsonPayload.length() >= 3 &&
-            static_cast<uint8_t>(
-                jsonPayload[0]
-            ) == 0xEF &&
-            static_cast<uint8_t>(
-                jsonPayload[1]
-            ) == 0xBB &&
-            static_cast<uint8_t>(
-                jsonPayload[2]
-            ) == 0xBF
+        while (
+            begin < end &&
+            isspace(
+                static_cast<unsigned char>(
+                    (*source)[begin]
+                )
+            )
         )
         {
-            jsonPayload =
-                jsonPayload.substring(
-                    3
-                );
-
-            jsonPayload.trim();
+            ++begin;
         }
 
-        // ====================================================
-        // JSON PREFIX VALIDATION
-        // ====================================================
+        while (
+            end > begin &&
+            isspace(
+                static_cast<unsigned char>(
+                    (*source)[end - 1U]
+                )
+            )
+        )
+        {
+            --end;
+        }
 
-        if (jsonPayload.length() == 0)
+        if (
+            end - begin >= 3U &&
+            static_cast<uint8_t>((*source)[begin]) == 0xEF &&
+            static_cast<uint8_t>((*source)[begin + 1U]) == 0xBB &&
+            static_cast<uint8_t>((*source)[begin + 2U]) == 0xBF
+        )
+        {
+            begin +=
+                3U;
+
+            while (
+                begin < end &&
+                isspace(
+                    static_cast<unsigned char>(
+                        (*source)[begin]
+                    )
+                )
+            )
+            {
+                ++begin;
+            }
+        }
+
+        if (begin >= end)
         {
             LOG_WF(
                 "WEBAPI",
-                "Decoded JSON payload is empty: "
-                "chunked=%u encodedBytes=%u",
-                chunked
-                    ? 1U
-                    : 0U,
-                static_cast<unsigned>(
-                    response.length()
-                )
+                "Decoded JSON payload is empty: chunked=%u encodedBytes=%u",
+                chunked ? 1U : 0U,
+                static_cast<unsigned>(response.length())
             );
-
             return false;
         }
 
         const char firstCharacter =
-            jsonPayload[0];
+            (*source)[begin];
 
         if (
             firstCharacter != '[' &&
@@ -2332,73 +2442,42 @@ private:
         {
             LOG_WF(
                 "WEBAPI",
-                "Invalid JSON prefix: "
-                "first=0x%02X chunked=%u bytes=%u",
+                "Invalid JSON prefix: first=0x%02X chunked=%u bytes=%u",
                 static_cast<unsigned>(
-                    static_cast<uint8_t>(
-                        firstCharacter
-                    )
+                    static_cast<uint8_t>(firstCharacter)
                 ),
-                chunked
-                    ? 1U
-                    : 0U,
-                static_cast<unsigned>(
-                    jsonPayload.length()
-                )
+                chunked ? 1U : 0U,
+                static_cast<unsigned>(end - begin)
             );
-
             return false;
         }
-
-        // ====================================================
-        // JSON DESERIALIZATION
-        // ====================================================
 
         const DeserializationError error =
             deserializeJson(
                 doc,
-                jsonPayload
+                source->c_str() + begin,
+                end - begin
             );
 
         if (error)
         {
             LOG_WF(
                 "WEBAPI",
-                "JSON parse error: "
-                "%s chunked=%u "
-                "encodedBytes=%u decodedBytes=%u",
+                "JSON parse error: %s chunked=%u encodedBytes=%u decodedBytes=%u",
                 error.c_str(),
-                chunked
-                    ? 1U
-                    : 0U,
-                static_cast<unsigned>(
-                    response.length()
-                ),
-                static_cast<unsigned>(
-                    jsonPayload.length()
-                )
+                chunked ? 1U : 0U,
+                static_cast<unsigned>(response.length()),
+                static_cast<unsigned>(end - begin)
             );
-
             return false;
         }
 
-        // ====================================================
-        // SUCCESS
-        // ====================================================
-
         LOG_DF(
             "WEBAPI",
-            "JSON parsed: "
-            "chunked=%u encodedBytes=%u decodedBytes=%u",
-            chunked
-                ? 1U
-                : 0U,
-            static_cast<unsigned>(
-                response.length()
-            ),
-            static_cast<unsigned>(
-                jsonPayload.length()
-            )
+            "JSON parsed: chunked=%u encodedBytes=%u decodedBytes=%u",
+            chunked ? 1U : 0U,
+            static_cast<unsigned>(response.length()),
+            static_cast<unsigned>(end - begin)
         );
 
         return true;
@@ -2449,11 +2528,13 @@ private:
 
             matchingRuleFound = true;
 
-            const bool present =
-                fields.has(rule.expectedIn);
+            const String* value =
+                fields.find(
+                    rule.expectedIn
+                );
 
-            const String value =
-                fields.get(rule.expectedIn);
+            const bool present =
+                value != nullptr;
 
             if (
                 !rule.condition ||
@@ -2488,7 +2569,7 @@ private:
             {
                 if (
                     !present ||
-                    value.toInt() != 1
+                    value->toInt() != 1
                 )
                 {
                     return false;

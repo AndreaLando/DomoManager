@@ -25,7 +25,11 @@
  *   ODR quando il file viene incluso da piu unita di traduzione.
  * ============================================================================ */
 
+#include <algorithm>
+#include <climits>
+#include <cstring>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "DMBuffers.hpp"
@@ -119,7 +123,7 @@ public:
     int GetArea(
         int channel,
         int address
-    );
+    ) const;
 
     bool FindChannelByArea(
         int area,
@@ -159,7 +163,7 @@ public:
         std::function<void(GenericPrgDevice*)> fn)
     {
         _onErrorChanged =
-            fn;
+            std::move(fn);
 
         Error.SetStateChangedCallback(
             [this]()
@@ -219,7 +223,7 @@ class GenericPrgDeviceManager
 {
 public:
     void BuildPriorityCache(std::vector<GenericPrgDevice>& devices);
-    void DebugPriorityCache(std::vector<GenericPrgDevice>& devices);
+    void DebugPriorityCache(const std::vector<GenericPrgDevice>& devices);
 
     const std::vector<int>& GetDevicesByPriority(
         Priority priority,
@@ -371,10 +375,10 @@ public:
     // ---------------------------------------------------------
     // DIAGNOSTICA
     // ---------------------------------------------------------
-    int GetMaxReadSize() {
+    int GetMaxReadSize() const {
         int maxSize = 1;
 
-        for (auto& dev : PrgDevices) {
+        for (const auto& dev : PrgDevices) {
             int channels = dev.GetChannelsSize();
 
             for (int ch = 0; ch < channels; ch++) {
@@ -452,10 +456,10 @@ public:
         return errorCount;
     }
 
-    int getMaxAreaUsed() {
+    int getMaxAreaUsed() const {
         int maxArea = 0;
 
-        for (auto& dev : PrgDevices) {
+        for (const auto& dev : PrgDevices) {
             int channels = dev.GetChannelsSize();
 
             for (int ch = 0; ch < channels; ch++) {
@@ -1392,6 +1396,11 @@ public:
     // Aggiunge un profilo custom (controllo duplicati)
     // ------------------------------------------------------------
     bool add(const char* name, const std::vector<Channel>& channels) {
+        if (!name || name[0] == '\0') {
+            LOG_EF("DeviceProfiles",
+                   "ERRORE: nome profilo non valido.");
+            return false;
+        }
         if (exists(name)) {
             LOG_EF("DeviceProfiles",
                    "ERRORE: Profilo '%s' già esistente. Duplicato NON aggiunto.",
@@ -1407,7 +1416,12 @@ public:
     // Recupera un profilo (controllo nome valido)
     // ------------------------------------------------------------
     const std::vector<Channel>* get(const char* name) const {
-        for (auto& p : profiles) {
+        if (!name || name[0] == '\0') {
+            LOG_EF("DeviceProfiles",
+                   "ERRORE: nome profilo non valido.");
+            return nullptr;
+        }
+        for (const auto& p : profiles) {
             if (strcmp(p.name, name) == 0)
                 return &p.channels;
         }
@@ -1431,7 +1445,9 @@ public:
 
 private:
     bool exists(const char* name) const {
-        for (auto& p : profiles)
+        if (!name || name[0] == '\0')
+            return false;
+        for (const auto& p : profiles)
             if (strcmp(p.name, name) == 0)
                 return true;
         return false;
@@ -1562,7 +1578,10 @@ inline void GenericPrgDeviceManager::BuildPriorityCache(std::vector<GenericPrgDe
         auto& dev = devices[i];
 
         uint64_t key = MakeKey(dev.GetIp(), (uint8_t)dev.GetPriority());
-        _cachePriorityIndex[key].push_back(i);
+        if (i > static_cast<size_t>(INT_MAX))
+            break;
+        _cachePriorityIndex[key].push_back(
+            static_cast<int>(i));
     }
 
     _cacheBuilt = true;
@@ -1571,7 +1590,7 @@ inline void GenericPrgDeviceManager::BuildPriorityCache(std::vector<GenericPrgDe
 }
 
 inline void GenericPrgDeviceManager::DebugPriorityCache(
-    std::vector<GenericPrgDevice>& devices)
+    const std::vector<GenericPrgDevice>& devices)
 {
     LOG_IF(
         __FUNCTION__,
@@ -1738,7 +1757,7 @@ inline GenericPrgDevice::GenericPrgDevice(
 
 inline int GenericPrgDevice::GetArea(
     int channel,
-    int address)
+    int address) const
 {
     if (_ioAreas.empty())
     {
@@ -2292,6 +2311,18 @@ inline bool GenericPrgDevice::Write(
             channelInfo.items
         );
 
+        return false;
+    }
+
+    if (channelInfo.ItemsPerCall <= 0)
+    {
+        LOG_EF(
+            "GenericPrgDevice",
+            "Write ItemsPerCall non valido: name=%s channel=%d ItemsPerCall=%d",
+            GetName(),
+            channel,
+            channelInfo.ItemsPerCall
+        );
         return false;
     }
 

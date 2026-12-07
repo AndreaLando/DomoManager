@@ -698,6 +698,9 @@ private:
     uint32_t _revision =
         0;
 
+    uint8_t _dirtyCount =
+        0;
+
     uint32_t _endGuard =
         MEMORY_GUARD_VALUE;
 
@@ -759,6 +762,9 @@ public:
             0;
 
         _revision =
+            0;
+
+        _dirtyCount =
             0;
     }
 
@@ -1126,28 +1132,12 @@ public:
         Source source = Source::INTERNAL,
         unsigned long now = 0)
     {
-        if (!isValidHandle(handle))
-        {
-            return memoryValid()
-                ? WriteResult::INVALID_HANDLE
-                : WriteResult::MEMORY_CORRUPTION;
-        }
-
-        const Type type =
-            _entries[handle].type;
-
-        if (type != Type::STRING32 &&
-            type != Type::STRING64)
-        {
-            return
-                WriteResult::INVALID_TYPE;
-        }
-
         return setText(
             handle,
             value,
             source,
-            now
+            now,
+            false
         );
     }
 
@@ -1161,30 +1151,15 @@ public:
         Source source = Source::INTERNAL,
         unsigned long now = 0)
     {
-        if (!isValidHandle(handle))
-        {
-            return memoryValid()
-                ? WriteResult::INVALID_HANDLE
-                : WriteResult::MEMORY_CORRUPTION;
-        }
-
-        const Type type =
-            _entries[handle].type;
-
-        if (type != Type::JSON128 &&
-            type != Type::JSON256)
-        {
-            return
-                WriteResult::INVALID_TYPE;
-        }
-
         return setText(
             handle,
             value,
             source,
-            now
+            now,
+            true
         );
     }
+
 
     // ========================================================================
     // GET BOOL
@@ -1453,31 +1428,11 @@ public:
                 INVALID_HANDLE;
         }
 
-        for (uint8_t i = 0;
-             i < _count;
-             ++i)
-        {
-            const Entry& entry =
-                _entries[i];
-
-            if (!entry.used ||
-                !entry.id)
-            {
-                continue;
-            }
-
-            if (strcmp(
-                    entry.id,
-                    id) == 0)
-            {
-                return
-                    static_cast<Handle>(i);
-            }
-        }
-
-        return
-            INVALID_HANDLE;
+        return findValidatedId(
+            id
+        );
     }
+
 
     // ========================================================================
     // ENTRY ACCESSORS
@@ -1523,16 +1478,30 @@ public:
         if (!isValidHandle(handle))
             return false;
 
-        _entries[handle].dirty =
-            false;
+        Entry& entry =
+            _entries[handle];
+
+        if (entry.dirty)
+        {
+            entry.dirty =
+                false;
+
+            if (_dirtyCount > 0)
+            {
+                --_dirtyCount;
+            }
+        }
 
         return true;
     }
 
     void clearAllDirty()
     {
-        if (!memoryValid())
+        if (!memoryValid() ||
+            _dirtyCount == 0)
+        {
             return;
+        }
 
         for (uint8_t i = 0;
              i < _count;
@@ -1541,29 +1510,20 @@ public:
             _entries[i].dirty =
                 false;
         }
+
+        _dirtyCount =
+            0;
     }
 
     size_t dirtyCount() const
     {
-        if (!memoryValid())
-            return 0;
-
-        size_t result =
-            0;
-
-        for (uint8_t i = 0;
-             i < _count;
-             ++i)
-        {
-            if (_entries[i].used &&
-                _entries[i].dirty)
-            {
-                ++result;
-            }
-        }
-
-        return result;
+        return memoryValid()
+            ? static_cast<size_t>(
+                _dirtyCount
+              )
+            : 0;
     }
+
 
     // ========================================================================
     // RESET VALUE
@@ -2048,6 +2008,37 @@ public:
 private:
 
     // ========================================================================
+    // FIND VALIDATED ID
+    // ========================================================================
+
+    Handle findValidatedId(
+        const char* id) const
+    {
+        for (uint8_t i = 0;
+             i < _count;
+             ++i)
+        {
+            const Entry& entry =
+                _entries[i];
+
+            if (entry.used &&
+                entry.id &&
+                strcmp(
+                    entry.id,
+                    id
+                ) == 0)
+            {
+                return
+                    static_cast<Handle>(i);
+            }
+        }
+
+        return
+            INVALID_HANDLE;
+    }
+
+
+    // ========================================================================
     // DEFINE ENTRY
     // ========================================================================
 
@@ -2150,7 +2141,7 @@ private:
                 INVALID_HANDLE;
         }
 
-        if (find(metadata.id) !=
+        if (findValidatedId(metadata.id) !=
             INVALID_HANDLE)
         {
             setResult(
@@ -2387,7 +2378,8 @@ private:
         Handle handle,
         const char* value,
         Source source,
-        unsigned long now)
+        unsigned long now,
+        bool jsonExpected)
     {
         if (!memoryValid())
         {
@@ -2410,7 +2402,18 @@ private:
         Entry& entry =
             _entries[handle];
 
-        if (!entry.textBased())
+        const bool typeMatches =
+            jsonExpected
+                ? (
+                    entry.type == Type::JSON128 ||
+                    entry.type == Type::JSON256
+                  )
+                : (
+                    entry.type == Type::STRING32 ||
+                    entry.type == Type::STRING64
+                  );
+
+        if (!typeMatches)
         {
             return
                 WriteResult::INVALID_TYPE;
@@ -2457,18 +2460,13 @@ private:
                 WriteResult::UNCHANGED;
         }
 
-        /*
-         * Pulizia completa della slot.
-         *
-         * Impedisce che dati precedenti restino presenti oltre il nuovo
-         * terminatore e facilita le verifiche diagnostiche.
-         */
-
-        memset(
-            destination,
-            0,
-            entry.textCapacity
-        );
+        const size_t previousLength =
+            entry.initialized
+                ? boundedLength(
+                    destination,
+                    entry.textCapacity
+                  )
+                : 0;
 
         memcpy(
             destination,
@@ -2476,9 +2474,31 @@ private:
             length
         );
 
-        destination[
-            length
-        ] = '\0';
+        destination[length] =
+            '\0';
+
+        /*
+         * Per i dati sensibili viene mantenuta la cancellazione completa
+         * della coda della slot. Per gli altri testi viene azzerata solo la
+         * parte eventualmente residua del valore precedente.
+         */
+        const size_t clearUntil =
+            entry.sensitive
+                ? entry.textCapacity
+                : (
+                    previousLength + 1 > length + 1
+                        ? previousLength + 1
+                        : length + 1
+                  );
+
+        if (clearUntil > length + 1)
+        {
+            memset(
+                destination + length + 1,
+                0,
+                clearUntil - length - 1
+            );
+        }
 
         commitChange(
             entry,
@@ -2527,8 +2547,16 @@ private:
         entry.initialized =
             true;
 
-        entry.dirty =
-            true;
+        if (!entry.dirty)
+        {
+            entry.dirty =
+                true;
+
+            if (_dirtyCount < MAX_ENTRIES)
+            {
+                ++_dirtyCount;
+            }
+        }
 
         entry.lastSource =
             source;

@@ -17,7 +17,7 @@
 
 #include <ArduinoJson.h>
 #include "DM.hpp"
-#include "DMHVAC.h"
+#include "DMHVAC.hpp"
 #include "DMWeather.hpp"
 #include "DMWiredSensors.hpp"
 #include "DMDiagnostic.hpp"
@@ -1676,7 +1676,7 @@ static FrontendConfig::Weather WEATHER_PARAMS = {
 // ======================================================
 static FrontendConfig::Power POWER_PARAMS = {
     .enabled=true,
-    .reporting=true,
+    .reporting=false,
     .intervalMs=15000,
     .limitSoft = 2800.0f,
     .limitHard = 3500.0f,

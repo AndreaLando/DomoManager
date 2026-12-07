@@ -290,6 +290,44 @@ namespace DMPlatform
 
 
         // --------------------------------------------------------------------
+        // Physical RGB LED backend.
+        //
+        // The Waveshare ESP32-S3-POE-ETH-8DI-8RO exposes its onboard WS2812
+        // on GPIO38. With recent Arduino-ESP32 cores, use the native
+        // neopixelWrite() path for this board. Other ESP32 targets preserve
+        // the existing Adafruit_NeoPixel backend.
+        // --------------------------------------------------------------------
+
+        inline void WriteStatusLedColor(
+            uint8_t red,
+            uint8_t green,
+            uint8_t blue)
+        {
+        #if DM_BOARD == DM_BOARD_ESP32_S3_POE_ETH_8DI_8RO
+
+            // The onboard WS2812 on this Waveshare board exposes the first
+            // two channels in GRB order when addressed by physical GPIO38.
+            // Swap logical R/G only at the hardware boundary.
+            rgbLedWrite(
+                ESP32_LED_D0,
+                green,
+                red,
+                blue
+            );
+
+        #else
+
+            WriteStatusLedColor(
+                red,
+                green,
+                blue
+            );
+
+        #endif
+        }
+
+
+        // --------------------------------------------------------------------
         // Virtual LED states.
         //
         // Bit 0: LedD0 - green
@@ -314,32 +352,27 @@ namespace DMPlatform
         // --------------------------------------------------------------------
 
         inline void UpdateVirtualLeds()
+    {
+        const uint8_t state = VirtualLedState();
+
+        // D0 = READ blink phase, D3 = error state.
+        const bool readActive  = (state & 0x01) != 0;
+        const bool errorActive = (state & 0x08) != 0;
+
+        uint8_t red = 0;
+        uint8_t green = 0;
+
+        if (readActive)
         {
-            const uint8_t state = VirtualLedState();
-
-            const bool d0 = (state & 0x01) != 0;
-            const bool d1 = (state & 0x02) != 0;
-            const bool d2 = (state & 0x04) != 0;
-            const bool d3 = (state & 0x08) != 0;
-
-            const uint8_t red =
-                (d1 || d3) ? 255 : 0;
-
-            const uint8_t green =
-                (d0 || d1) ? 255 : 0;
-
-            const uint8_t blue =
-                d2 ? 255 : 0;
-
-            auto& led = StatusLed();
-
-            led.setPixelColor(
-                0,
-                led.Color(red, green, blue)
-            );
-
-            led.show();
+            if (errorActive)
+                red = 255;
+            else
+                green = 255;
         }
+
+        // Preserve the working board-specific backend.
+        WriteStatusLedColor(red, green, 0);
+    }
 
 
         // --------------------------------------------------------------------
@@ -647,21 +680,12 @@ namespace DMPlatform
             // Legacy direct access to the physical RGB LED GPIO.
             if (pin == ESP32_LED_D0)
             {
-                auto& led = StatusLed();
+                WriteStatusLedColor(
+                    0,
+                    state ? 255 : 0,
+                    0
+                );
 
-                if (state)
-                {
-                    led.setPixelColor(
-                        0,
-                        led.Color(0, 255, 0)
-                    );
-                }
-                else
-                {
-                    led.clear();
-                }
-
-                led.show();
                 return;
             }
 
@@ -834,16 +858,10 @@ namespace DMPlatform
                 SetupOutputPin(BUZZER);
                 WriteOutputPin(BUZZER, false);
 
-                // RGB LED.
-                auto& led = StatusLed();
-
-                led.begin();
-                led.setBrightness(50);
-                led.clear();
-                led.show();
-
-                // Reset all four logical LED states.
+                // RGB LED. GPIO38 is driven by the board-specific
+                // backend in WriteStatusLedColor().
                 VirtualLedState() = 0;
+                WriteStatusLedColor(0, 0, 0);
                 UpdateVirtualLeds();
             }
 
