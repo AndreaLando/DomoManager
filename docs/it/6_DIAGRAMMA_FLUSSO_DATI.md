@@ -1,3 +1,5 @@
+[Indice documentazione](../README.md) | [README inglese](../../README.md)
+
 # DomoManager - Flusso dei dati
 
 ## 1. Scopo

@@ -1,3 +1,5 @@
+[Indice documentazione](../README.md) | [README inglese](../../README.md)
+
 # DomoManager - Filosofia del progetto
 
 ## 1. Perché nasce DomoManager

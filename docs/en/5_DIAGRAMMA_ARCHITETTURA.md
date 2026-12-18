@@ -1,42 +1,44 @@
-# DomoManager - Architettura a blocchi
+[Documentation index](../README.md) | [English project README](../../README.md)
 
-## 1. Scopo
+# DomoManager - Block Architecture
 
-Questo documento rappresenta l'architettura di DomoManager attraverso diagrammi a blocchi coerenti con il modello tecnico del progetto.
+## 1. Purpose
 
-Le viste distinguono:
+This document represents DomoManager's architecture through block diagrams consistent with the project's technical model.
 
-- acquisizione fisica;
-- stato applicativo condiviso;
-- propagazione degli eventi;
-- coordinamento del runtime;
-- domain engine e automazioni;
-- introspezione e semantica;
-- frontend e protocolli;
-- networking e ownership delle risorse;
-- servizi trasversali.
+The views distinguish:
 
-> **Il diagramma descrive responsabilità e flussi architetturali. Non sostituisce il grafo fisico degli `#include`.**
+- physical acquisition;
+- shared application state;
+- event propagation;
+- runtime coordination;
+- domain engines and automations;
+- introspection and semantics;
+- frontends and protocols;
+- networking and resource ownership;
+- cross-cutting services.
 
-## 2. Modello completo
+> **The diagrams describe responsibilities and architectural flows. They do not replace the physical `#include` graph.**
+
+## 2. Complete Model
 
 ```text
 +-----------------------------------------------------------------------+
-|                         MONDO FISICO                                  |
-| Sensori, attuatori, Modbus, RS485, I/O locali, Ethernet, RTC         |
+|                         PHYSICAL WORLD                                  |
+| Sensors, actuators, Modbus, RS485, local I/O, Ethernet, RTC         |
 +---------------------------------+-------------------------------------+
                                   |
                                   v
 +-----------------------------------------------------------------------+
-|                    BACKEND E DEVICE LAYER                             |
+|                    BACKEND AND DEVICE LAYER                             |
 | DeviceManager, DeviceProfiles, Modbus, PhysicalIOManager, driver     |
-| acquisizione, attuazione, polling, timeout, retry, error handling    |
+| acquisition, actuation, polling, timeout, retry, error handling    |
 +-------------------------+---------------------------------------------+
                           |
                           v
 +-------------------------+------------------+--------------------------+
 |          BUFFER                            |      DMRUNTIMESTORE       |
-| stato numerico condiviso                   | stato tipizzato condiviso|
+| shared numeric state                   | shared typed state|
 | area -> long                               | handle -> typed value    |
 | timestamp, change tracking, virtual areas  | metadata, access, dirty  |
 +-------------------------+------------------+--------------------------+
@@ -66,43 +68,43 @@ Le viste distinguono:
                   |                                 |
                   v                                 v
 +-----------------------------------+   +-------------------------------+
-|       DOMOINTROSPECTION           |   |       ORCHESTRATORI           |
+|       DOMOINTROSPECTION           |   |       ORCHESTRATORS           |
 | entity, relation, origin, group   |   | lifecycle, recovery, queue    |
-| riferimenti al modello originale  |   | routing dei comandi           |
+| references to the original model  |   | command routing           |
 +----------------+------------------+   +---------------+---------------+
                  |                                      |
                  v                                      v
 +-----------------------------------+   +-------------------------------+
 |     DOMOSEMANTICRESOLVER          |   |       PROTOCOL ENGINES        |
 | kind, unit, class, state class    |   | MQTT, Web API, Bridge, RS485  |
-| accesso, gruppo, visibilità       |   | Modbus TCP, Solar TCP/UART    |
+| access, group, visibility       |   | Modbus TCP, Solar TCP/UART    |
 +----------------+------------------+   +---------------+---------------+
                  |                                      |
                  v                                      v
 +-----------------------------------+   +-------------------------------+
-|      PROIEZIONI FRONTEND          |   | DMNETWORKMANAGER              |
-| Home Assistant, diagnostica       |   | arbitraggio, pacing, stato    |
-| modelli esterni read-only         |   | SocketManager e ownership     |
+|      FRONTEND PROJECTIONS          |   | DMNETWORKMANAGER              |
+| Home Assistant, diagnostics       |   | arbitration, pacing, status    |
+| external read-only models         |   | SocketManager e ownership     |
 +-----------------------------------+   +-------------------------------+
 ```
 
-Il diagramma non rappresenta Buffer e RuntimeStore come una singola struttura. I due storage sono complementari:
+The diagram does not represent Buffer and RuntimeStore as a single structure. These two stores are complementary:
 
 ```text
 Buffer          : area   -> long
-DMRuntimeStore  : handle -> valore tipizzato
+DMRuntimeStore  : handle -> typed value
 ```
 
-## 3. Ownership e flusso dello stato
+## 3. Ownership and State Flow
 
 ```text
-MONDO FISICO
+PHYSICAL WORLD
      |
      v
 BACKEND / DRIVER
      |
      v
-VALIDAZIONE DEL DATO
+DATA VALIDATION
      |
      +----------------------+
      |                      |
@@ -115,7 +117,7 @@ BUFFER                 DMRUNTIMESTORE
             EVENTMANAGER
                  |
                  v
-       CONSUMER DEL RUNTIME
+       RUNTIME CONSUMERS
                  |
        +---------+----------+
        |                    |
@@ -123,16 +125,16 @@ BUFFER                 DMRUNTIMESTORE
 DOMAIN ENGINE         FRONTEND UPDATE
 ```
 
-Regole:
+Rules:
 
-- il backend pubblica dati validati;
-- Buffer governa lo stato numerico condiviso;
-- RuntimeStore governa lo stato tipizzato condiviso;
-- EventManager separa produzione e consumo;
-- gli engine conservano soltanto lo stato tecnico di propria competenza;
-- i frontend non diventano owner dello stato applicativo.
+- the backend publishes validated data;
+- Buffer governs shared numeric state;
+- RuntimeStore governs shared typed state;
+- EventManager separates production and consumption;
+- engines retain only the technical state for which they are responsible;
+- frontends do not become owners of application state.
 
-## 4. Percorso degli eventi
+## 4. Event Path
 
 ```text
 PRODUCER
@@ -151,8 +153,8 @@ PRODUCER
               |
               v
 +---------------------------+
-| PROCESSING LIMITATO       |
-| per iterazione del loop   |
+| BOUNDED PROCESSING       |
+| per loop iteration   |
 +-------------+-------------+
               |
     +---------+----------+----------------+
@@ -161,11 +163,11 @@ PRODUCER
 BUFFER CONSUMERS   PHYSICAL OUTPUTS   DOMAIN LOGIC
 ```
 
-Il processamento limitato evita che una raffica di eventi monopolizzi l'intero ciclo.
+Bounded processing prevents a burst of events from monopolizing the entire cycle.
 
-## 5. Runtime e scheduling
+## 5. Runtime and Scheduling
 
-DomoManager non utilizza un unico scheduler universale. Il coordinamento combina meccanismi diversi:
+DomoManager does not use a single universal scheduler. Coordination combines different mechanisms:
 
 ```text
 +------------------------------------------------------------------+
@@ -181,28 +183,28 @@ DomoManager non utilizza un unico scheduler universale. Il coordinamento combina
 +------------+----------------+----------------+-------------------+
              |                |                |
              v                v                v
-       TASK PESATI       INTERVALLI       STATE MACHINES
+       WEIGHTED TASKS       INTERVALS       STATE MACHINES
              |                |                |
              +----------------+----------------+
                               |
                               v
-                       PROGRESSIONE LOOP
+                       LOOP PROGRESSION
 ```
 
-Ogni sottosistema deve dichiarare:
+Each subsystem must declare:
 
-- criterio di avanzamento;
-- frequenza o intervallo;
-- prerequisiti;
+- progression criterion;
+- frequency or interval;
+- prerequisites;
 - timeout;
-- retry;
-- risorse possedute;
-- stato diagnostico.
+- retries;
+- owned resources;
+- diagnostic status.
 
-## 6. Introspection e Semantic Resolver
+## 6. Introspection and Semantic Resolver
 
 ```text
-CONFIGURAZIONE E OGGETTI RUNTIME
+CONFIGURATION AND RUNTIME OBJECTS
   +-- Buffer
   +-- DMRuntimeStore
   +-- DeviceProfiles
@@ -214,24 +216,24 @@ CONFIGURAZIONE E OGGETTI RUNTIME
                  v
 +--------------------------------+
 |       DOMOINTROSPECTION        |
-| modello strutturale read-only  |
+| read-only structural model  |
 +---------------+----------------+
                 |
                 v
 +--------------------------------+
 |    DOMOSEMANTICRESOLVER        |
-| modello semantico pubblicabile |
+| publishable semantic model |
 +---------------+----------------+
                 |
          +------+------+----------------+
          |             |                |
          v             v                v
-  DIAGNOSTICA    HOME ASSISTANT   ALTRE PROIEZIONI
+  DIAGNOSTICS    HOME ASSISTANT   OTHER PROJECTIONS
 ```
 
-Introspection osserva i componenti registrati, ma non ne possiede il lifecycle e non implementa la logica dei protocolli frontend.
+Introspection observes registered components but does not own their lifecycle or implement frontend protocol logic.
 
-## 7. Home Assistant: pubblicazione
+## 7. Home Assistant: Publication
 
 ```text
 BUFFER / DMRUNTIMESTORE
@@ -258,7 +260,7 @@ BUFFER / DMRUNTIMESTORE
       MQTT BROKER
 ```
 
-## 8. Home Assistant: comandi
+## 8. Home Assistant: Commands
 
 ```text
 MQTT BROKER
@@ -269,27 +271,27 @@ MQTT TRANSPORT CALLBACK
      v
 DMHAORCHESTRATOR
      |
-     +--> valida topic area
+     +--> validate area topic
      |         |
      |         v
      |    BUFFER / EVENTMANAGER
      |
-     +--> valida runtime ID e handle
+     +--> validate runtime ID and handle
                |
                v
           DMRUNTIMESTORE
 ```
 
-Il percorso inbound deve applicare:
+The inbound path must apply:
 
-- validazione dell'entity;
-- controllo del tipo;
-- controllo dell'accesso;
-- conversione del payload;
-- aggiornamento tramite owner corretto;
-- feedback sul topic di stato quando previsto.
+- entity validation;
+- type checking;
+- access checking;
+- payload conversion;
+- updates through the correct owner;
+- feedback on the state topic when required.
 
-## 9. Sequenza di connessione Home Assistant
+## 9. Home Assistant Connection Sequence
 
 ```text
 MQTT CONNECTED
@@ -310,11 +312,11 @@ PUBLISH INITIAL SNAPSHOT
 PUBLISH INCREMENTAL CHANGES
 ```
 
-In caso di disconnessione, le flag relative a subscription, availability, discovery e snapshot devono essere ripristinate per consentire una nuova inizializzazione completa.
+On disconnection, the subscription, availability, discovery, and snapshot flags must be reset to allow complete reinitialization.
 
-## 10. Security read/write
+## 10. Security Read/Write
 
-Il codec Security deve essere condiviso dai percorsi di lettura e scrittura.
+The Security codec must be shared between read and write paths.
 
 ```text
 PANEL / WIRED SENSORS
@@ -322,7 +324,7 @@ PANEL / WIRED SENSORS
           v
 +---------------------------+
 | SECURITY CODEC / HELPERS  |
-| bit order e semantica     |
+| bit order and semantics     |
 +-------------+-------------+
               |
               v
@@ -335,7 +337,7 @@ PANEL / WIRED SENSORS
           FRONTEND
 ```
 
-Percorso dei comandi:
+Command path:
 
 ```text
 FRONTEND COMMAND
@@ -346,7 +348,7 @@ ENTITY VALIDATION
        v
 +---------------------------+
 | SECURITY CODEC / HELPERS  |
-| stessa sequenza dei bit   |
+| same bit order   |
 +-------------+-------------+
               |
               v
@@ -359,9 +361,9 @@ ENTITY VALIDATION
       PANEL / ACTUATION
 ```
 
-Il frontend non deve duplicare descrittori, offset o significato dei bit.
+Frontend must not duplicate bit descriptors, offsets, or meanings.
 
-## 11. Networking e ownership dei socket
+## 11. Networking and Socket Ownership
 
 ```text
 PROTOCOL ENGINE
@@ -370,7 +372,7 @@ PROTOCOL ENGINE
                  v
 +----------------------------------+
 |        DMNETWORKMANAGER          |
-| registrazione, arbitraggio,      |
+| registration, arbitration,      |
 | pacing, protocol state           |
 +----------------+-----------------+
                  |
@@ -387,7 +389,7 @@ PROTOCOL ENGINE
 +----------------------------------+
 ```
 
-Lifecycle minimo dello slot:
+Minimum slot lifecycle:
 
 ```text
 REQUEST
@@ -409,7 +411,7 @@ CONNECT / TRANSACT
                        RELEASE SLOT
 ```
 
-Il protocollo che acquisisce uno slot deve conservarne l'identità e rilasciarlo quando termina l'operazione, cambia endpoint, perde la connessione o cambia owner.
+A protocol that acquires a slot must retain its identity and release it when the operation ends, the endpoint changes, the connection is lost, or the owner changes.
 
 ## 12. FrontendStatus
 
@@ -429,26 +431,26 @@ Il protocollo che acquisisce uno slot deve conservarne l'identità e rilasciarlo
 +---------------------------------------------------------+
 ```
 
-FrontendStatus permette di distinguere:
+FrontendStatus distinguishes:
 
-- abilitazione;
-- esecuzione;
-- inizializzazione;
-- connessione;
-- attività;
+- enablement;
+- execution;
+- initialization;
+- connection;
+- activity;
 - recovery;
-- degradazione;
-- fault.
+- degradation;
+- faults.
 
-`Connected` non deve essere interpretato come requisito universale di operatività per ogni frontend.
+`Connected` must not be interpreted as a universal operational requirement for every frontend.
 
-## 13. Servizi trasversali
+## 13. Cross-Cutting Services
 
 ```text
 +----------------------+  +----------------------+  +----------------------+
 | TIME MANAGER         |  | DIAGNOSTICS          |  | WATCHDOG             |
 | millis, epoch, RTC   |  | model, runtime,      |  | progress, spike,     |
-| sync se disponibile |  | network, resources   |  | overload, inactivity |
+| sync if available |  | network, resources   |  | overload, inactivity |
 +----------------------+  +----------------------+  +----------------------+
 
 +----------------------+  +----------------------+  +----------------------+
@@ -458,9 +460,9 @@ FrontendStatus permette di distinguere:
 +----------------------+  +----------------------+  +----------------------+
 ```
 
-Questi servizi sono trasversali, ma non devono accedere arbitrariamente allo stato privato dei domain engine.
+These services are cross-cutting, but must not arbitrarily access private domain-engine state.
 
-## 14. Lifecycle di avvio
+## 14. Startup Lifecycle
 
 ```text
 BOOT
@@ -489,11 +491,11 @@ POWER-ON PROGRESSION
 NORMAL OPERATION
 ```
 
-Il diagramma rappresenta l'ordine logico. Le fasi possono essere condizionali in base alla piattaforma e ai servizi abilitati.
+The diagram represents the logical order. Phases may be conditional depending on platform and enabled services.
 
-L'inizializzazione della stessa risorsa non deve essere duplicata in fasi differenti.
+Initialization of the same resource must not be duplicated across different phases.
 
-## 15. Regole di dipendenza
+## 15. Dependency Rules
 
 ```text
 APPLICATION / COMPOSITION
@@ -515,56 +517,56 @@ STATE / EVENTS / RESOURCES
 FOUNDATION / PLATFORM
 ```
 
-Regole:
+Rules:
 
-- i domain engine non dipendono da Home Assistant;
-- Buffer e RuntimeStore non dipendono dai frontend;
-- Semantic Resolver dipende dal modello Introspection;
-- i protocolli usano DMNetworkManager e SocketManager quando condividono risorse;
-- le collaborazioni laterali passano attraverso stato, eventi o interfacce comuni;
-- il backend di piattaforma non dipende dalla configurazione dell'installazione.
+- domain engines do not depend on Home Assistant;
+- Buffer and RuntimeStore do not depend on frontends;
+- Semantic Resolver depends on the Introspection model;
+- protocols use DMNetworkManager and SocketManager when sharing resources;
+- lateral collaboration passes through state, events, or common interfaces;
+- the platform backend does not depend on installation configuration.
 
-## 16. Checklist architetturale
+## 16. Architectural Checklist
 
-Prima di aggiungere un nuovo blocco verificare:
+Before adding a new block, verify:
 
-- [ ] responsabilità unica;
-- [ ] owner esplicito;
-- [ ] stato applicativo distinto dallo stato tecnico;
-- [ ] uso corretto di Buffer o RuntimeStore;
-- [ ] eventi prodotti e consumati documentati;
-- [ ] criterio di scheduling dichiarato;
-- [ ] comportamento non-blocking;
-- [ ] timeout e retry definiti;
-- [ ] risorse di rete possedute e rilasciate;
-- [ ] inizializzazione non duplicata;
-- [ ] recovery dopo disconnessione;
-- [ ] diagnostica disponibile;
-- [ ] nessuna dipendenza verso layer superiori;
-- [ ] nessuna mappa semantica duplicata nel frontend.
+- [ ] single responsibility;
+- [ ] explicit owner;
+- [ ] application state distinguished from technical state;
+- [ ] correct use of Buffer or RuntimeStore;
+- [ ] produced and consumed events documented;
+- [ ] scheduling criterion declared;
+- [ ] non-blocking behavior;
+- [ ] timeouts and retries defined;
+- [ ] network resources owned and released;
+- [ ] initialization not duplicated;
+- [ ] recovery after disconnection;
+- [ ] diagnostics available;
+- [ ] no dependencies on upper layers;
+- [ ] no duplicated semantic maps in frontend.
 
-## 17. Principio finale
+## 17. Final Principle
 
-> **Nessun servizio secondario deve bloccare il ciclo applicativo. Stato, eventi, risorse e lifecycle devono avere owner espliciti ed essere diagnosticabili.**
+> **No secondary service must block the application cycle. State, events, resources, and lifecycles must have explicit owners and be diagnosable.**
 
-L'architettura di DomoManager non obbliga tutti i componenti a utilizzare lo stesso meccanismo interno. Impone che ogni componente dichiari:
+DomoManager's architecture does not require all components to use the same internal mechanism. It requires each component to declare:
 
-- cosa possiede;
-- da cosa dipende;
-- come avanza;
-- come comunica;
-- come recupera;
-- come viene osservato.
+- what it owns;
+- what it depends on;
+- how it progresses;
+- how it communicates;
+- how it recovers;
+- how it is observed.
 
 ---
 
 **DOMOMANAGER**  
-**ARCHITETTURA A BLOCCHI**  
+**BLOCK ARCHITECTURE**  
 **STATE. EVENTS. OWNERSHIP. PROGRESSION.**
 
-### 11.1 Comunicazioni Frontend e round-robin
+### 11.1 Frontend Communications and Round-Robin
 
-Il Frontend coordina Web API, Bridge e MQTT attraverso un task condiviso. Ogni attivazione avanza un solo servizio, lasciando agli engine la gestione dei rispettivi stati interni.
+Frontend coordinates Web API, Bridge, and MQTT through a shared task. Each activation advances one service, leaving internal state management to the engines.
 
 ```text
 +--------------------------------------------------+
@@ -579,9 +581,9 @@ Il Frontend coordina Web API, Bridge e MQTT attraverso un task condiviso. Ogni a
 +--------------------------------------------------+
 ```
 
-Il round-robin distribuisce il lavoro, ma non è uno scheduler universale. Modbus, Solar e gli altri protocolli continuano a progredire nei propri runtime.
+Round-robin distributes the work, but is not a universal scheduler. Modbus, Solar, and other protocols continue progressing within their own runtimes.
 
-### 11.2 Proiezione AEE e sincronizzazione Bridge
+### 11.2 AEE Projection and Bridge Synchronization
 
 ```text
 +-------------------+       +-------------------+
@@ -611,4 +613,4 @@ Il round-robin distribuisce il lavoro, ma non è uno scheduler universale. Modbu
                   UDP ADAPTER
 ```
 
-MQTT e Web API possono modificare dati che alimentano questo percorso, ma non scrivono direttamente nel registry come comportamento generale.
+MQTT and Web API may modify data that feeds this path, but do not directly write to the registry as a general behavior.

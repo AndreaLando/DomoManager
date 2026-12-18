@@ -1,3 +1,5 @@
+[Indice documentazione](../README.md) | [README inglese](../../README.md)
+
 # DomoManager - Panoramica generale del sistema
 
 ## 1. Introduzione

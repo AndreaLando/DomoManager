@@ -1,3 +1,5 @@
+[Indice documentazione](../README.md) | [README inglese](../../README.md)
+
 # DomoManager - Dipendenze dei file e dei moduli
 
 ## 1. Scopo
@@ -39,19 +41,19 @@ I nomi dei file sono riportati con estensione coerente con il corpus analizzato.
 ### 3.1 Entry point e composition root
 
 ```text
-DomoManager.cpp
+DomoManager.ino
   |
   +--> DMFrontend.*
   +--> DMSetup.cpp
-  +--> DMPlatform.cpp
+  +--> DMPlatform.hpp
   +--> DMLogger.*
 ```
 
 Responsabilità:
 
-- `DomoManager.cpp` contiene l'entry point Arduino e la configurazione finale;
+- `DomoManager.ino` contiene l'entry point Arduino e la configurazione finale;
 - `DMSetup.cpp` compone aree, dispositivi, engine e frontend;
-- `DMPlatform.cpp` astrae l'hardware specifico di Opta ed ESP32;
+- `DMPlatform.hpp` astrae l'hardware specifico di Opta ed ESP32;
 - il frontend avvia e coordina il sistema configurato.
 
 L'entry point non deve duplicare l'inizializzazione posseduta dal runtime o dal backend di piattaforma.
@@ -59,17 +61,17 @@ L'entry point non deve duplicare l'inizializzazione posseduta dal runtime o dal 
 ### 3.2 Core e runtime
 
 ```text
-DMRuntime.cpp
+DMRuntime.hpp
   |
-  +--> DMModbus.cpp
+  +--> DMModbus.hpp
   +--> DMNetwork.*
   +--> DMAutomationBuilder.*
   +--> DMDeclares.h
-  +--> DMOPTAHStandby.cpp
-  +--> DMPlatform.cpp
+  +--> DMHotStandby.hpp
+  +--> DMPlatform.hpp
   +--> DMLogger.*
 
-DMPLC.h
+DMPLC.hpp
   |
   +--> device abstractions
   +--> DeviceManager
@@ -79,7 +81,7 @@ DMPLC.h
 
 Il **Physical I/O Manager** possiede polling, debounce e pubblicazione degli eventi degli I/O locali.
 
-`DMRuntime.cpp` aggrega il ciclo operativo, ma non deve assorbire la logica interna dei protocolli o dei domain engine.
+`DMRuntime.hpp` aggrega il ciclo operativo, ma non deve assorbire la logica interna dei protocolli o dei domain engine.
 
 ### 3.3 Stato condiviso
 
@@ -90,7 +92,7 @@ Buffer engine
   +--> change tracking
   +--> virtual areas
 
-DMRuntimeStore.c
+DMRuntimeStore.hpp
   +--> typed entries
   +--> static text pool
   +--> access control
@@ -110,18 +112,18 @@ Nessuno dei due deve dipendere dai frontend che ne pubblicano una proiezione.
 ### 3.4 Modello strutturale e semantico
 
 ```text
-DMIntrospection.c
+DMIntrospection.hpp
   |
   +--> configuration references
   +--> Buffer
-  +--> DMRuntimeStore.c
+  +--> DMRuntimeStore.hpp
   +--> DeviceProfiles
   +--> Automation
   +--> domain registrations
 
-DMSemanticResolver.c
+DMSemanticResolver.hpp
   |
-  +--> DMIntrospection.c
+  +--> DMIntrospection.hpp
   +--> semantic dictionary
 ```
 
@@ -131,10 +133,10 @@ La direzione consentita è:
 CONFIGURATION / RUNTIME OBJECTS
               |
               v
-      DMIntrospection.c
+      DMIntrospection.hpp
               |
               v
-    DMSemanticResolver.c
+    DMSemanticResolver.hpp
 ```
 
 Il resolver semantico non deve dipendere dai client MQTT o dai payload Home Assistant.
@@ -142,13 +144,13 @@ Il resolver semantico non deve dipendere dai client MQTT o dai payload Home Assi
 ### 3.5 MQTT e Home Assistant
 
 ```text
-DMMQTT.c
+DMMQTT.hpp
   +--> MQTT client library
   +--> frontend MQTT configuration
   +--> normalized inbound message
   +--> backend implementations
 
-DMHomeAssistant.c
+DMHomeAssistant.hpp
   +--> DomoIntrospection model
   +--> semantic metadata
   +--> RuntimeStore metadata
@@ -199,15 +201,15 @@ DMHA ORCHESTRATOR
 ### 3.6 Web API e controllo accessi
 
 ```text
-DMWebAPI.c
+DMWebAPI.hpp
   +--> HTTP client/server state machines
   +--> request queue
   +--> response correlation
   +--> authentication
   +--> parsers
 
-DMWebAPIDefs.c
-  +--> DMWebAPI.c contracts
+DMWebAPIDefs.hpp
+  +--> DMWebAPI.hpp contracts
   +--> device profiles
   +--> AccessControlService
   +--> Fanvil / AxessTMC / Reolink definitions
@@ -218,13 +220,13 @@ Le definizioni applicative possono dipendere dal motore Web API. Il motore gener
 ### 3.7 Security e sensori cablati
 
 ```text
-DMIntrusion.cpp
+DMIntrusion.hpp
   +--> AlarmPanelInterface
   +--> partitions
   +--> zones
   +--> events and diagnostics
 
-DMWiredSensors.cpp
+DMWiredSensors.hpp
   +--> wired channel engine
   +--> debounce
   +--> startup inhibit
@@ -244,24 +246,24 @@ I frontend consumano questi contratti senza replicare le mappe dei bit.
 ### 3.8 Power, Weather, HVAC e Solar
 
 ```text
-DMPower.cpp
+DMPower.hpp
   +--> PowerSupervisor
   +--> thresholds and hysteresis
   +--> alarm state
   +--> diagnostics
 
-DMWeather.cpp
+DMWeather.hpp
   +--> acquisition readers
   +--> moving averages
   +--> day/night hysteresis
   +--> weather events
 
-DMHVAC.h
+DMHVAC.hpp
   +--> HeatPumpController
   +--> zones and setpoints
   +--> ACS / defrost / anti-legionella
 
-DMSolarInverter.cpp
+DMSolarInverter.hpp
   +--> UART transport
   +--> TCP transport
   +--> command discovery
@@ -274,20 +276,20 @@ Questi engine dipendono dai servizi di base necessari, non dai frontend che ne e
 ### 3.9 Piattaforma e networking
 
 ```text
-DMPlatform.cpp
+DMPlatform.hpp
   +--> Arduino core
   +--> platform-specific GPIO
   +--> RTC support
   +--> Wire / expander
   +--> status LEDs
 
-DMPlatformNetwork.cpp
+DMPlatformNetwork.hpp
   +--> Ethernet backend
   +--> W5500 on ESP32
   +--> network recovery
   +--> TCP client/server factories
 
-DMPlatformModbus.cpp
+DMPlatformModbus.hpp
   +--> ArduinoModbus
   +--> common Modbus API
 
@@ -611,29 +613,31 @@ Il principio finale è:
 **FILE AND MODULE DEPENDENCIES**  
 **UNIDIRECTIONAL. EXPLICIT. VERIFIABLE.**
 
+## Approfondimenti integrativi
+
 #### 3.6.1 AEE, Bridge e adapter
 
-I file verificati del sottosistema di sincronizzazione sono:
+I file presenti nel repository per il sottosistema di sincronizzazione comprendono:
 
 ```text
-DMAEE.c
+DMAEE.hpp
   +--> definizioni AEE
   +--> Buffer / GenericSensor / Function
   +--> applicazione degli aggiornamenti
 
-DMAEECore.c
+DMAEECore.hpp
   +--> AEEVariable
   +--> AEEManagement
   +--> AEERegistry
   +--> AEEProtocol
 
-DMBridge.c
+DMBridge.hpp
   +--> AEERegistry
   +--> AEEProtocol
   +--> ICommandTransport
   +--> handshake / schema / ACK / retry
 
-DMAdapterUDP.c
+DMAdapterUDP.hpp
   +--> DMNetworkManager
   +--> SocketManager
   +--> backend UDP Ethernet o Wi-Fi
@@ -645,6 +649,6 @@ La dipendenza architetturale ammessa è:
 LOCAL SOURCES --> DMAEE --> AEE REGISTRY --> DMBridge --> ICommandTransport
 ```
 
-`DMAdapters.c` contiene implementazioni con livelli di completezza differenti. `HttpAdapter` realizza il modello richiesta/risposta; `UdpAdapter` realizza il modello `send/receive` usato dal Bridge; `MqttAdapter` è ancora un placeholder e non deve essere presentato come trasporto Bridge operativo.
+`DMAdapters.hpp` contiene implementazioni con livelli di completezza differenti. `HttpAdapter` realizza il modello richiesta/risposta; `UdpAdapter` realizza il modello `send/receive` usato dal Bridge; `MqttAdapter` è ancora un placeholder e non deve essere presentato come trasporto Bridge operativo.
 
 Questa distinzione è importante nei diagrammi fisici: la presenza di un'interfaccia comune non dimostra che tutte le operazioni siano implementate da ogni adapter.

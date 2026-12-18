@@ -1,19 +1,246 @@
-# Changelog
+# DomoManager Changelog / Registro delle modifiche
 
-Questo documento registra le modifiche significative di DomoManager.
+**Language:** [English](#changelog-english) | [Italiano](#registro-delle-modifiche-italiano)
 
-Le voci distinguono tra:
+**Release:** [`v0.1.0-beta`](https://github.com/AndreaLando/DomoManager/releases/tag/v0.1.0-beta) · **Status:** Beta / Pre-release
 
-- funzionalità introdotte;
-- modifiche architetturali;
-- correzioni;
-- elementi deprecati;
-- limitazioni note;
-- attività pianificate.
+The English and Italian sections cover the same release history. / Le sezioni inglese e italiana descrivono lo stesso storico di rilascio.
 
-> **Il changelog descrive modifiche verificabili del progetto. Filosofia, panoramica e architettura completa restano nei documenti tecnici dedicati.**
+---
+
+# Changelog (English)
+
+This document records significant DomoManager changes. Entries distinguish additions, architectural changes, fixes, deprecations, known limitations, and planned work.
+
+> Entries describe changes documented in the project, not universal validation on every board. The `v0.1.0-beta` grouping follows the maintainer's confirmation that the tag was created from the latest commit. Planned work remains planned, not shipped functionality.
 
 ## [Unreleased]
+
+No post-release changes are recorded here yet.
+
+## [0.1.0-beta]
+
+First public Beta release. The following material was previously listed under `Unreleased` in the supplied changelog.
+
+### Added
+
+#### RuntimeStore and typed state
+- Introduced `DMRuntimeStore` alongside the numeric Buffer.
+- Added O(1) handle-based access.
+- Added `BOOL`, `INT32`, `FLOAT`, `STRING32`, `STRING64`, `JSON128`, and `JSON256` types.
+- Added access control, metadata, revisions, dirty tracking, and memory guards.
+- Added runtime IDs to Introspection and Home Assistant models.
+
+#### Introspection and semantic model
+- Introduced `DomoIntrospection` to build the structural model without duplicating configuration.
+- Added origin, group, relation, source references, and `implementationOnly` flags.
+- Introduced `DomoSemanticResolver` for kind, units, device/state classes, access, and visibility.
+- Added logical groups for controllers, physical devices, Security, and Solar.
+- Added diagnostics for `UNKNOWN`, hidden, and implementation-only entities.
+
+#### Home Assistant (`DMHAOrchestrator`)
+- Added MQTT Discovery generation from the semantic model.
+- Added a Device Registry for controllers, physical devices, Security, and Solar.
+- Added topics for Buffer areas and RuntimeStore variables.
+- Added availability, command subscriptions, initial snapshots, and incremental updates.
+- Added the `PendingState` queue and inbound routing to Buffer, EventManager, or RuntimeStore.
+- Added full recovery after disconnection.
+
+#### Events and physical I/O
+- Introduced `PhysicalIOManager` for polling, active-level conversion, and non-blocking debounce.
+- Added dedicated input event sources and output consumers.
+- Added implicit retry when pushing to the event queue fails.
+- Consolidated producer/consumer separation through `EventManager`.
+
+#### Networking and platforms
+- Added a shared `DMPlatform` backend for Opta and ESP32-S3.
+- Added common Ethernet and Modbus backends.
+- Added W5500 and TCA9554 support for the intended ESP32-S3 platform.
+- Introduced `DMNetworkManager` and `SocketManager` for arbitration, pacing, ownership, and network resource lifecycles.
+- Added common technical frontend state through `FrontendStatus`.
+
+#### Power, Weather, Solar, and Web API
+- Added `PowerSupervisor` with validation, hysteresis, alarms, additional signals, and snapshots.
+- Added Weather processing with moving averages, day/night, rain, gusts, and event debounce.
+- Added Solar UART/TCP transports, discovery, paced polling, CRC, and snapshots.
+- Added non-blocking Web API client/server processing with queues, response correlation, authentication, and parsing.
+- Added application profiles for access control and Web API devices.
+
+### Changed
+
+#### State model
+- Defined Buffer as the authoritative source of shared numeric application state.
+- Defined RuntimeStore as the authoritative source of typed application state.
+- Kept internal technical state under the ownership of each engine.
+- Assigned route, toggle, and split behavior to their logic managers rather than Buffer storage.
+
+#### Execution cycle
+- Documented `DMRuntime::loop()` as a cooperative incremental loop.
+- Separated I/O polling, Modbus progression, bounded event handling, and weighted tasks.
+- Formalized `ipCycleCompleted`, `backendCycleDone`, and `backend1StCycleDone`.
+- Bounded work per iteration to preserve runtime progression.
+- Added callback timing, fixed-point averages, and spike detection.
+
+#### Modbus
+- Added controlled precedence for pending writes.
+- Preserved `ShouldQuery()`, pacing, cooldown, and arbitration in write cycles.
+- Updated protocol status through `DMNetworkManager`.
+- Distinguished a started cycle from an actually executed cycle.
+
+#### Security
+- Consolidated state, memory, new-event, and silencing bitmasks.
+- Made read/write paths symmetrical through shared codecs and helpers.
+- Kept canonical bit definitions within the Security domain.
+- Avoided duplicated mappings in the Home Assistant frontend.
+
+#### MQTT
+- Introduced normalized inbound messages for numeric, text, raw, and Home Assistant commands.
+- Added area, runtime handle, Runtime ID, type, and message origin.
+- Clarified the temporary lifetime of topic and payload during synchronous callbacks.
+
+#### Documentation
+- Refactored philosophy, overview, architecture, dependencies, diagrams, data flow, execution cycle, and README.
+- Separated physical, architectural, and runtime-dependency graphs.
+- Normalized headings, diagrams, terminology, and ownership.
+- Replaced the universal Communication Scheduler model with actual protocol/orchestrator lifecycles.
+- Documented the actual `Task_Communication` round-robin for Web API, Bridge, and MQTT.
+- Aligned Italian and English READMEs and architecture documentation.
+
+### Fixed
+- Corrected the architectural description of Buffer so it does not own all technical state.
+- Corrected the uniform Task Engine description to reflect weighted tasks, intervals, callbacks, and state machines.
+- Clarified that there is no universal scheduler for all protocols; Web API, Bridge, and MQTT share the frontend `Task_Communication` round-robin.
+- Clarified that a cycle completes only after actual progression.
+- Clarified restoration of subscriptions, availability, discovery, and snapshots after disconnection.
+- Distinguished requested commands from confirmed state.
+- Formalized single ownership of hardware initialization.
+
+### Deprecated
+- Direct handling of complex communication in application code when a dedicated engine/orchestrator exists.
+- Parallel Home Assistant maps for bitmasks or semantics owned by domain engines.
+- Installation-specific `AREA_*` IDs in generic modules.
+- Repeated Runtime ID lookups in normal execution where handles are available.
+- The assumption of one timed round-robin scheduler for all communications; the specific frontend `Task_Communication` round-robin remains documented.
+
+### Known issues
+- Platform initialization must have a single owner to avoid duplicate calls.
+- Weather getters must handle the period before the first valid sample.
+- Weather configuration must use the intended readers and areas.
+- Installation credentials, codes, and secrets must not enter public documentation or distributed sources.
+- Solar floating-point snapshot comparisons need a consistent policy.
+- Concurrent Ethernet services require target-platform validation.
+- `std::initializer_list` APIs require storage with compatible lifetime.
+- Web API definitions must use valid enum and type values.
+
+### Planned
+- Consolidate Opta and ESP32-S3 testing.
+- Load-test concurrent Ethernet services.
+- Test MQTT recovery and Home Assistant snapshots.
+- Expand Hot Standby, RS485, Web API, and Solar testing.
+- Improve diagnostics for sockets, queues, timing, and backlog.
+- Automate physical dependency checks against actual `#include` directives.
+- Harden configuration and secret management.
+- Expand tests for Buffer, RuntimeStore, EventManager, and domain engines.
+
+### Additional Beta documentation
+
+#### AEE, Bridge, and adapters
+- Clarified that AEE is a typed projection of selected local sources, not the general MQTT or Web API repository.
+- Documented the distinct roles of `AEEManagement`, `AEERegistry`, `DMAEE`, `AEEProtocol`, and Bridge.
+- Documented `BufferArea / GenericSensor / Function -> DMAEE -> AEERegistry -> Bridge`.
+- Documented the operational UDP transport for Bridge.
+- Distinguished the operational HTTP adapter from the placeholder `MqttAdapter`.
+
+#### Frontend communication orchestration
+- Documented `Task_Communication` as shared by Web API, Bridge, and MQTT.
+- Documented the internal round-robin that advances one service per activation.
+- Kept internal engine lifecycles and independent Modbus/Solar cycles separate.
+
+## Historical Beta phase: Architecture and Runtime Stabilization
+
+This phase consolidated Beta runtime architecture, focusing on determinism, non-blocking execution, diagnostics, and embedded resource usage.
+
+### Added
+
+#### Frontend orchestration
+- Introduced a centralized structure for frontend task definition, configuration, and execution.
+- Added Security/Sensors, HVAC, Averages, and communication tasks.
+- Added intervals, enablement, and dedicated callbacks.
+- Added frontend cycle completion detection.
+
+#### Communication scheduling
+- Introduced `Task_Communication` for Bridge, MQTT, and Web API in the Beta phase.
+- Added task intervals, enablement, and callbacks.
+- Implemented an internal round-robin distributing execution of the three services over time.
+- Reduced simultaneous pressure on Ethernet and socket resources.
+
+#### Frontend engines
+- Integrated HVAC into the frontend cycle.
+- Integrated Security/Sensors updates only on changes.
+- Integrated average calculation into the frontend cycle.
+- Preserved separation between application tasks and communication services.
+
+### Changed
+
+#### Frontend cycle
+- Made backend, Buffer update, frontend tasks, and cycle completion sequencing more explicit.
+- Preserved frontend cycle completion/reset APIs.
+- Separated communication execution policy from application logic.
+
+#### Communication services
+- Bridge, MQTT, and Web API retain independent states/lifecycles while sharing frontend progression.
+- HTTP operations retain queues and request/response correlation.
+- MQTT remains an integration layer for Home Assistant, Zigbee2MQTT, and other ecosystems.
+- Reinforced non-blocking requirements for Modbus, MQTT, Web API, Bridge, and HMI.
+
+#### Resource management
+- Made Ethernet resource pressure from HMI, MQTT, Modbus TCP, Bridge, and Web API explicit.
+- Added control objectives for timeouts, retries, connections, and socket saturation.
+- Integrated resource management into runtime diagnostics.
+
+### Performance
+- Retained O(1) Buffer lookup and area change tracking.
+- Retained O(1) moving averages in Weather.
+- Reduced unnecessary frontend runs through intervals and enablement.
+- Distributed communication work over time.
+
+### Diagnostics
+- Added checks for tasks, scheduler, communication, Buffer, devices, RTC, Security, HVAC, Power, Weather, and watchdog.
+- Distinguished slow tasks, slow communication, timeouts, device errors, and resource pressure.
+
+### Stability
+- Reduced potentially blocking operations.
+- Gated tasks requiring valid data on power-on cycle completion.
+- Preserved master/slave separation in the Hot Standby model.
+- Preserved the distinction between local functions and optional cloud integrations.
+
+### Limitations
+- Communication scheduling tuning; Ethernet socket optimization; detailed timing diagnostics; Web API profiles; Power auto-tuning; Hot Standby testing; concurrent Ethernet service testing; graphical configuration tools.
+
+### Towards RC1
+- Per-task timing diagnostics; Ethernet resource diagnostics; socket monitoring; timeout management; JSON editor; additional Web API profiles; diagnostic dashboard; Solar and DHW improvements; more heat pump support; RS485, Hot Standby, and Ethernet load tests.
+
+## Conventions for future releases
+
+Use applicable headings: `Added`, `Changed`, `Fixed`, `Deprecated`, `Removed`, `Security`, `Known issues`, and `Planned`.
+
+Each entry should describe a verifiable change, avoid duplicating architecture docs, identify breaking changes and migrations, distinguish shipped/fixed/deprecated/planned work, avoid unconfirmed dates or versions, and preserve exact class/method/file identifiers in code formatting.
+
+---
+
+# Registro delle modifiche (Italiano)
+
+Questo documento registra le modifiche significative di DomoManager. Le voci distinguono funzionalità introdotte, modifiche architetturali, correzioni, elementi deprecati, limitazioni note e attività pianificate.
+
+> Il changelog descrive modifiche documentate nel progetto. La presenza di un componente non implica validazione su tutte le piattaforme. La collocazione sotto il tag segue l'indicazione che `v0.1.0-beta` è stato creato sull'ultimo commit; le attività pianificate restano obiettivi, non funzionalità rilasciate.
+
+## [Unreleased]
+
+Nessuna modifica successiva alla release è ancora registrata in questo documento.
+
+## [0.1.0-beta]
+
+Prima release Beta pubblica. Le voci seguenti erano precedentemente raccolte sotto `Unreleased` nel changelog fornito.
 
 ### Added
 
@@ -152,6 +379,22 @@ Le voci distinguono tra:
 - hardening della configurazione e gestione sicura dei secret;
 - ulteriore copertura dei test per Buffer, RuntimeStore, EventManager e domain engine.
 
+### Documentazione aggiuntiva della Beta
+
+#### AEE, Bridge e adapter
+- chiarito che AEE è una proiezione tipizzata di sorgenti locali selezionate e non il repository generale di MQTT o Web API;
+- documentate le responsabilità distinte di `AEEManagement`, `AEERegistry`, `DMAEE`, `AEEProtocol` e Bridge;
+- documentata la catena `BufferArea / GenericSensor / Function -> DMAEE -> AEERegistry -> Bridge`;
+- documentato il trasporto UDP operativo per Bridge;
+- distinto l'adapter HTTP operativo dal `MqttAdapter` ancora placeholder.
+
+#### Orchestrazione delle comunicazioni Frontend
+- documentato `Task_Communication` come task condiviso da Web API, Bridge e MQTT;
+- documentato il round-robin interno che avanza un solo servizio per attivazione;
+- mantenuti separati i lifecycle interni degli engine e i cicli indipendenti di Modbus e Solar.
+
+## Cronologia della fase Beta
+
 ## [Beta - Architecture and Runtime Stabilization]
 
 Questa fase consolida l'architettura runtime della Beta pubblica, con particolare attenzione a determinismo, non-blocking, diagnostica e uso delle risorse embedded.
@@ -271,20 +514,3 @@ Ogni voce dovrebbe:
 - distinguere implementato, corretto, deprecato e pianificato;
 - evitare date o versioni non confermate;
 - mantenere nomi di classi, metodi e file in formato codice.
-
----
-
-**DOMOMANAGER CHANGELOG**  
-**CHANGES. COMPATIBILITY. LIMITATIONS. MIGRATION.**
-
-##### AEE, Bridge e adapter
-- chiarito che AEE è una proiezione tipizzata di sorgenti locali selezionate e non il repository generale di MQTT o Web API;
-- documentate le responsabilità distinte di `AEEManagement`, `AEERegistry`, `DMAEE`, `AEEProtocol` e Bridge;
-- documentata la catena `BufferArea / GenericSensor / Function -> DMAEE -> AEERegistry -> Bridge`;
-- documentato il trasporto UDP operativo per Bridge;
-- distinto l'adapter HTTP operativo dal `MqttAdapter` ancora placeholder.
-
-##### Orchestrazione delle comunicazioni Frontend
-- documentato `Task_Communication` come task condiviso da Web API, Bridge e MQTT;
-- documentato il round-robin interno che avanza un solo servizio per attivazione;
-- mantenuti separati i lifecycle interni degli engine e i cicli indipendenti di Modbus e Solar.

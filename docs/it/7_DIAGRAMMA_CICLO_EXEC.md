@@ -1,3 +1,5 @@
+[Indice documentazione](../README.md) | [README inglese](../../README.md)
+
 # DomoManager - Ciclo di esecuzione
 
 ## 1. Scopo

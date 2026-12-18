@@ -1,3 +1,5 @@
+[Indice documentazione](../README.md) | [README inglese](../../README.md)
+
 # DomoManager - Architettura tecnica dettagliata
 
 ## 1. Scopo
