@@ -3,46 +3,68 @@
 **Embedded Automation Framework**  
 *Deterministic. Non-blocking. Local-first. Embedded-first.*
 
-DomoManager è un framework embedded per realizzare sistemi di automazione domestica e applicazioni di controllo locale con un'architettura ispirata ai sistemi industriali.
+**Language:** English | [Italiano](README-IT.md)
 
-Coordina dispositivi, stato applicativo, eventi, automazioni, domini funzionali e integrazioni esterne. Il suo obiettivo non è sostituire l'interfaccia di supervisione di Home Assistant: DomoManager governa il runtime locale, mentre Home Assistant può essere utilizzato come livello di supervisione e interazione.
+DomoManager is an embedded framework for building home automation and local control systems with an architecture inspired by industrial automation. It coordinates devices, shared application state, events, automations, functional domains, and external integrations.
 
-> **DomoManager porta nella domotica la disciplina dei sistemi industriali: stato coerente, progressione controllata, ownership esplicita e funzionamento locale.**
+**It is not a replacement for the Home Assistant user interface.** DomoManager runs local control logic; Home Assistant can provide supervision and interaction.
 
-[Website](https://www.domo-manager.it) · [Documentazione](https://www.domo-manager.it/biblioteca-documenti/) · [Community Facebook](https://www.facebook.com/groups/1310697874371245/) · [Contatto](mailto:mail@domo-manager.it)
+> Bring industrial-system discipline to home automation: coherent state, bounded progression, explicit resource ownership, and local operation.
 
----
+[Website](https://www.domo-manager.it) · [Documentation](https://www.domo-manager.it/biblioteca-documenti/) · [Community](https://www.facebook.com/groups/1310697874371245/) · [Contact](mailto:mail@domo-manager.it)
 
-## Perché DomoManager
+## What can you build?
 
-Un progetto di automazione embedded deve fare più che leggere ingressi e comandare uscite. Deve coordinare il ciclo di vita dei dispositivi, mantenere uno stato condiviso coerente, gestire le comunicazioni senza bloccare il loop e recuperare in modo controllato dagli errori.
+- **Wired I/O automation:** read physical inputs, control outputs, and coordinate devices through Modbus and local I/O.
+- **Local rules and scenes:** combine conditions, thresholds, trends, sequences, and scheduling without depending on a cloud service.
+- **Supervised installations:** expose application entities to Home Assistant through the project's MQTT Discovery integration while keeping control logic local.
+- **Integrated building functions:** explore the Security, HVAC, Power, Weather, Access Control, and Solar modules where supported by your configuration.
 
-DomoManager è progettato attorno a questi principi:
+These are framework capabilities, not claims that every combination of board, device, and module is production-certified. Check the target platform and test the configuration before deployment.
 
-- **Deterministic** — ogni componente dichiara responsabilità, prerequisiti, tempi, risorse e condizioni di recovery.
-- **Non-blocking** — i protocolli e i servizi avanzano per passi limitati, senza monopolizzare il ciclo applicativo.
-- **Local-first** — le funzioni essenziali risiedono nel sistema locale e non dipendono da cloud o Internet.
-- **Embedded-first** — CPU, RAM, socket, bus e tempo di ciclo sono risorse da gestire esplicitamente.
-- **Explicit ownership** — ogni risorsa e ogni inizializzazione hanno un owner identificabile.
-- **Single source of truth** — mapping, scaling, bitmask e regole read/write appartengono al dominio proprietario, non vengono duplicati nei frontend.
+## Start here
 
-## Cosa offre
+DomoManager is currently a **source-oriented embedded framework**, not a one-click appliance or a universally packaged Arduino library. A complete, pinned dependency matrix and universal installation procedure are not yet provided.
 
-| Area | Responsabilità |
+1. Explore the [examples](examples/) and [documentation](docs/) to choose a suitable application and platform.
+2. Open `DomoManager.ino` as the application entry point in the relevant source/sketch directory.
+3. Check board selection and platform abstractions in `DMPlatform.hpp` and `DMPlatformNetwork.hpp`.
+4. Review `DMSetup.hpp` and the sketch's `ConfigureFrontend()` function.
+5. Adapt network addresses, device mappings, areas, pins, and enabled services to **your** installation.
+6. Install dependencies appropriate to your board/core version, compile, and validate behavior on the target hardware before connecting actuators.
+
+**Important:** the repository does not currently establish a universal tested combination of board core and library versions. The steps above are an orientation guide, not a guaranteed build recipe. See the [project status](#project-status) and [license](LICENSE.md).
+
+## Why DomoManager?
+
+An embedded automation system must do more than read inputs and switch outputs. It must coordinate device lifecycles, maintain consistent shared state, advance communications without blocking the main loop, and recover predictably from errors.
+
+- **Deterministic:** components define responsibilities, prerequisites, timing, resources, and recovery conditions.
+- **Non-blocking:** protocols and services advance through bounded steps instead of monopolizing the application loop.
+- **Local-first:** essential logic runs locally, without requiring the Internet or cloud services.
+- **Embedded-first:** CPU, RAM, sockets, buses, and cycle time are explicitly managed resources.
+- **Explicit ownership:** every resource and initialization has an identifiable owner.
+- **Single source of truth:** mapping, scaling, bitmasks, and read/write semantics belong to their owning domain, rather than being duplicated in frontends.
+
+## Features at a glance
+
+| Area | Responsibilities |
 |---|---|
-| Runtime e stato | Buffer numerico, `DMRuntimeStore`, eventi, scheduler e callback |
-| Dispositivi e I/O | Device Manager, profili hardware e `PhysicalIOManager` |
-| Protocolli | Modbus TCP/RTU, MQTT, Web API e trasporti dedicati |
-| Automazioni | Scene, soglie, trend, condizioni, regole composite e sequenze |
-| Domini | Security, HVAC, Power, Weather, Access Control e Solar |
-| Semantica | Introspection, entity model e Semantic Resolver |
-| Supervisione | Home Assistant MQTT Discovery e routing dei comandi |
-| Networking | Registrazione protocolli, arbitraggio, pacing e ownership dei socket |
-| Affidabilità | Diagnostica, watchdog, stato frontend e meccanismi di recovery |
+| Runtime and state | Numeric Buffer, `DMRuntimeStore`, events, scheduler, callbacks |
+| Devices and I/O | Device Manager, hardware profiles, `PhysicalIOManager` |
+| Protocols | Modbus TCP/RTU, MQTT, Web API, dedicated transports |
+| Automation | Scenes, thresholds, trends, conditions, composite rules, sequences |
+| Functional domains | Security, HVAC, Power, Weather, Access Control, Solar |
+| Semantics | Introspection, entity model, Semantic Resolver |
+| Supervision | Home Assistant MQTT Discovery and command routing |
+| Networking | Protocol registration, arbitration, pacing, socket ownership |
+| Reliability | Diagnostics, watchdog, frontend status, recovery mechanisms |
 
-La presenza di un modulo nel codice non implica che sia abilitato in ogni configurazione o che ogni combinazione hardware sia già certificata. Consultare lo stato del progetto e verificare la piattaforma target prima dell'utilizzo.
+The presence of a module in the code does not mean it is enabled in every configuration or that every hardware combination has been validated.
 
-## Architettura in breve
+## Architecture overview
+
+The physical layer feeds backend drivers, which update shared numeric and typed state. Runtime and events coordinate domain engines and automations. Introspection, semantic models, and protocol engines expose state and commands to external clients.
 
 ```text
 PHYSICAL DEVICES / I/O
@@ -76,143 +98,100 @@ PHYSICAL DEVICES / I/O
   INTROSPECTION     PROTOCOL ENGINES
         |                |
         v                v
- SEMANTIC MODEL   MQTT / WEB API / BRIDGE
-                         |
-                         v
-                 DMNetworkManager
-                         |
-                         v
-                   SocketManager
+  SEMANTIC MODEL     MQTT / WEB API / BRIDGE
 ```
 
-Il progetto separa sei responsabilità: acquisizione e attuazione; stato applicativo; eventi e coordinamento; logica dei domini; modello strutturale e semantico; protocolli, frontend e risorse di rete.
+### Shared state
 
-## Componenti principali
+- **Buffer:** numeric shared application areas, including their state and associated diagnostics.
+- **`DMRuntimeStore`:** typed values accessed through handles for state that does not naturally fit a numeric area.
+- **Internal engine state:** timers, queues, retries, and state machines remain with the components that own them.
 
-### Stato applicativo
+### Runtime and events
 
-- **Buffer** — fonte autorevole dello stato numerico condiviso delle aree; gestisce valori, timestamp, change tracking, aree virtuali e diagnostica.
-- **`DMRuntimeStore`** — stato tipizzato per dati che non si adattano al modello `area -> long`; include BOOL, INT32, FLOAT, stringhe e JSON a capacità fissa, accesso tramite handle, metadati, revisioni e dirty tracking.
-- **Stato tecnico locale** — timer, debounce, code, connessioni, retry e macchine a stati rimangono nel componente che ne possiede il ciclo di vita.
+`EventManager` decouples producers from consumers. `DMRuntime` coordinates bounded progression across physical I/O, protocol cycles, automation, scheduling, diagnostics, and other application work. Not every subsystem runs to completion on every loop iteration.
 
-### Runtime ed eventi
+### Backend and protocols
 
-`EventManager` separa la produzione degli eventi dal loro consumo e limita il lavoro elaborato in ogni iterazione. `DMRuntime` coordina I/O fisici, ciclo Modbus, eventi, automazioni, scheduler, callback, diagnostica e watchdog.
+Device and physical I/O management connect the application to hardware. Modbus TCP/RTU, MQTT, Web API, Bridge, and other transports have their own lifecycle, progress, timeout, and recovery requirements.
 
-Il runtime combina task pesati, rotazione, intervalli temporali, prerequisiti di ciclo, pacing e macchine a stati: non è un unico scheduler uniforme che esegue integralmente ogni sottosistema a ogni iterazione.
+### Domain engines and automation
 
-### Backend e protocolli
+Domain engines address application areas such as Security, HVAC, Power, Weather, Access Control, and Solar. The Automation Engine handles declarative rules and coordinated actions. Availability depends on configuration and platform.
 
-- **Device Manager** — dispositivi programmabili, profili, canali, associazioni con le aree e diagnostica.
-- **Modbus** — TCP e RTU, selezione IP, round-robin, scritture pendenti, pacing, timeout, retry, cooldown e connessioni persistenti.
-- **Physical I/O** — inizializzazione, polling, polarità, debounce non bloccante, eventi e comando uscite.
-- **Web API** — client/server HTTP, richieste accodate, correlazione, timeout, autenticazione, parsing e webhook.
-- **MQTT** — client e motore di mapping per la pubblicazione e la ricezione dei comandi.
-- **Solar** — trasporti UART/TCP, discovery, polling, parsing, CRC, snapshot e diagnostica.
+### Introspection and Home Assistant
 
-### Domain engine
+Introspection and semantic resolution describe application entities and their capabilities. Home Assistant integration is a supervision interface, not the authoritative controller for the local runtime.
 
-- **Security** — sensori cablati, canali RT/H24/MASK/LEN, zone, armamento, allarmi, tamper, bypass, partizioni e diagnostica.
-- **HVAC** — zone, setpoint, generatori, circuiti, pompe, fan coil, ACS, protezioni e servizi dell'impianto.
-- **Power** — supervisione elettrica, soglie, isteresi, fault e gestione dei carichi.
-- **Weather** — misure, medie mobili, transizioni, raffiche, eventi e allarmi con debounce.
-- **Access Control** — lettori, normalizzazione codici, autorizzazioni, relay e callback.
-- **Automation Engine** — scene, soglie, trend, bitmask, condizioni temporali e multiple, regole composite, sequenze e configurazione JSON.
+### Networking and resources
 
-### Introspection e Home Assistant
+`DMNetworkManager` coordinates registered protocols, arbitration, pacing, and protocol state. `SocketManager` tracks socket ownership, kind, slot, and lifecycle. Each protocol should define its owner, progression policy, priority or pacing, timeout, retry, resource needs, release conditions, and diagnostics.
 
-`DomoIntrospection` costruisce una vista strutturale delle entity. `DomoSemanticResolver` arricchisce il modello con tipo, unità, device class, state class, accesso e visibilità.
+### Bridge and AEE
 
-L'integrazione Home Assistant è organizzata in tre livelli:
+Bridge/AEE provides an integration path for external clients and controls. As with other protocol interfaces, command semantics and resource ownership remain with the appropriate domain or component.
 
-1. `DMHomeAssistant` — discovery MQTT, topic, payload, availability e Device Registry;
-2. `DMHAOrchestrator` — lifecycle della connessione, subscription, discovery, snapshot, aggiornamenti incrementali e recovery;
-3. `HAMQTTTransport` — adattamento al client MQTT, senza trasferire al layer Home Assistant la proprietà del client.
+## Platforms and hardware
 
-Il comando esterno passa attraverso validazione e owner del dominio: non deve raggiungere direttamente un attuatore aggirando il modello applicativo.
+DomoManager includes platform abstractions for embedded targets, including Arduino Opta and ESP32-related development. **Do not assume identical feature coverage or pin/network behavior across boards.** Review the platform headers and the specific example before building or wiring an installation.
 
-### Networking e risorse
+For a first practical test, use an isolated bench setup and validate each input/output mapping before connecting real loads. A documented 4DI + 4DO Modbus test bench is a useful future onboarding example, but is not presented here as a fully verified, ready-to-run package.
 
-I motori di protocollo registrano le proprie esigenze in `DMNetworkManager`; `SocketManager` gestisce owner, tipo di socket, slot e lifecycle. Pacing e arbitraggio sono responsabilità esplicite: non esiste un Communication Scheduler universale che sostituisce la logica dei singoli protocolli.
+## Project files
 
-### Bridge e AEE
+The current project uses C++ header-oriented modules and an application sketch. Important entry points and modules include:
 
-AEE definisce una proiezione tipizzata di sorgenti locali selezionate. Il Bridge trasferisce schema e modifiche AEE verso un peer. Nella versione descritta dal sorgente analizzato, il trasporto Bridge verificato è UDP; l'adapter HTTP implementa il modello richiesta/risposta, mentre l'adapter MQTT generico è ancora un placeholder e non coincide con i client MQTT dedicati.
-
-## Piattaforme e hardware
-
-Il layer `DMPlatform` separa le specificità hardware dalla logica dei domini. Nel codice sono presenti percorsi per:
-
-- Arduino Opta / core mbed;
-- ESP32-S3;
-- Ethernet e W5500;
-- GPIO, LED diagnostici, RTC e risorse di rete;
-- interfacce Modbus comuni.
-
-La compatibilità va verificata per la precisa combinazione di scheda, core Arduino, librerie e periferiche. La presenza di un identificativo di scheda nel codice non equivale da sola a una certificazione di funzionamento.
-
-## Avvio e modalità d'uso attuale
-
-**Nota sul packaging:** il sorgente fornito è organizzato come firmware applicativo con header del framework e uno sketch `DomoManager.ino`. Non è ancora presentato in questo pacchetto come libreria Arduino installabile tramite Library Manager o come pacchetto PlatformIO pronto all'uso: non sono inclusi un `library.properties`, un `platformio.ini`, una matrice versionata delle dipendenze o una suite di test automatica.
-
-Per orientarsi nel codice:
-
-1. aprire `DomoManager.ino` come entry point dell'applicazione;
-2. controllare la selezione della scheda e le astrazioni in `DMPlatform.hpp` e `DMPlatformNetwork.hpp`;
-3. rivedere la configurazione applicativa in `DMSetup.hpp` e nella funzione `ConfigureFrontend()` dello sketch;
-4. adattare IP, MAC, aree, dispositivi, pin e servizi alla propria installazione;
-5. installare le dipendenze richieste dalla piattaforma e verificare la compilazione con le versioni effettivamente utilizzate.
-
-Il pacchetto sorgente non specifica una combinazione completa e bloccata di versioni del core e delle librerie: per questo non viene dichiarata qui una procedura di installazione universale né una compilazione garantita.
-
-## Struttura dei file
-
-Il progetto attuale mantiene i moduli C++ header-only e lo sketch applicativo nella stessa cartella sorgente. I principali file da conoscere sono:
-
-| File | Ruolo |
+| File | Role |
 |---|---|
-| `DM.hpp` | Facciata e modello centrale di DomoManager |
-| `DMBuffers.hpp` | Stato numerico condiviso |
-| `DMRuntimeStore.hpp` | Stato tipizzato tramite handle |
-| `DMRuntime.hpp` | Coordinamento runtime ed eventi |
-| `DMPLC.hpp` | Dispositivi e profili PLC |
-| `DMModbus.hpp` | Motore Modbus |
-| `DMNetwork.hpp` | Gestione rete e socket |
-| `DMAutomation.hpp` / `DMAutomationBuilder.hpp` | Motore e configurazione automazioni |
-| `DMFrontendEngines.hpp` | Engine applicativi e frontend |
-| `DMFrontendOrchestrators.hpp` | Orchestrazione dei frontend |
-| `DMHomeAssistant.hpp` | Modello Home Assistant |
-| `DMIntrospection.hpp` / `DMSemanticResolver.hpp` | Modello strutturale e semantico |
-| `DMSetup.hpp` | Definizioni e configurazione dell'applicazione dimostrativa |
-| `DomoManager.ino` | Entry point dello sketch applicativo |
+| `DM.hpp` | Main facade and DomoManager model |
+| `DMBuffers.hpp` | Shared numeric state |
+| `DMRuntimeStore.hpp` | Handle-based typed state |
+| `DMRuntime.hpp` | Runtime and event coordination |
+| `DMPLC.hpp` | Devices and PLC profiles |
+| `DMModbus.hpp` | Modbus engine |
+| `DMNetwork.hpp` | Network and socket management |
+| `DMAutomation.hpp` / `DMAutomationBuilder.hpp` | Automation engine and configuration |
+| `DMFrontendEngines.hpp` | Application engines and frontends |
+| `DMFrontendOrchestrators.hpp` | Frontend orchestration |
+| `DMHomeAssistant.hpp` | Home Assistant model |
+| `DMIntrospection.hpp` / `DMSemanticResolver.hpp` | Structural and semantic model |
+| `DMSetup.hpp` | Example application definitions and configuration |
+| `DomoManager.ino` | Application sketch entry point |
 
-## Documentazione e supporto
+Locate these files within the provided source/example structure; the table describes their roles, not a claim that each file is at repository root.
 
-- [Sito ufficiale](https://www.domo-manager.it)
-- [Documentazione pubblica](https://www.domo-manager.it/biblioteca-documenti/)
-- [Gruppo Facebook](https://www.facebook.com/groups/1310697874371245/)
-- [Pagina Facebook](https://www.facebook.com/people/DOMO-Manager/61573260488406)
+## Documentation and support
+
+- [Official website](https://www.domo-manager.it)
+- [Public documentation](https://www.domo-manager.it/biblioteca-documenti/)
+- [Repository documentation](docs/)
+- [Examples](examples/)
+- [Facebook group](https://www.facebook.com/groups/1310697874371245/)
+- [Facebook page](https://www.facebook.com/people/DOMO-Manager/61573260488406)
 - Email: [mail@domo-manager.it](mailto:mail@domo-manager.it)
+- [Italian README](README-IT.md)
 
-## Contribuire
+## Contributing
 
-Prima di proporre un nuovo modulo o una modifica, descrivere:
+Before proposing a new module or modification, describe:
 
-- responsabilità e owner;
-- dipendenze e stato condiviso coinvolto;
-- eventi prodotti e consumati;
-- criterio di progressione, timeout e retry;
-- risorse utilizzate e relativo lifecycle;
-- recovery e diagnostica;
-- piattaforme e configurazioni effettivamente verificate.
+- responsibility and resource owner;
+- dependencies and affected shared state;
+- events produced and consumed;
+- progression policy, timeout, and retry;
+- resource lifecycle;
+- recovery and diagnostics;
+- platforms and configurations actually tested.
 
-Ogni contributo dovrebbe preservare ownership unica, lavoro limitato per iterazione, validazione degli indici e delle scale, gestione dello stato non inizializzato e assenza di mapping specifici dell'impianto nei moduli generici.
+Contributions should preserve single ownership, bounded work per iteration, index and scale validation, handling of uninitialized state, and separation of installation-specific mappings from generic modules. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Stato del progetto
+## Project status
 
-DomoManager è in evoluzione. Architettura, firmware, documentazione e distribuzione devono avanzare insieme. Prima di considerare stabile una funzione occorre verificarne il comportamento sulla piattaforma target, il recovery, l'uso delle risorse, la diagnostica e l'assenza di regressioni.
+DomoManager is evolving. Architecture, firmware, documentation, and distribution must progress together. Before treating a feature as stable, verify it on the target platform, including recovery, resource usage, diagnostics, and regressions.
 
-**Prima di riutilizzare o distribuire il codice:** verificare la licenza applicabile. Nel pacchetto sorgente analizzato non è presente un file `LICENSE`; i termini di riutilizzo e distribuzione devono quindi essere chiariti nel repository.
+### License
+
+The repository includes [LICENSE.md](LICENSE.md), which specifies **non-commercial use by default** and requires prior written authorization for commercial use. **Do not assume an OSI-approved open-source license or unrestricted commercial redistribution.** Review the complete terms before reuse or distribution; contact [mail@domo-manager.it](mailto:mail@domo-manager.it) for commercial licensing.
 
 ---
 
